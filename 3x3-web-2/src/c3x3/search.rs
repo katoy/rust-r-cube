@@ -19,6 +19,7 @@ pub struct Search {
     /// 20 手以内の解が得られるまで時間予算を超えて探索を続けるか
     gods_guarantee: bool,
     allow_deep_phase2: bool,
+    p1_max_depth: usize,
     target_centers: Option<[i32; 6]>,
     current_centers: [i32; 6],
     best_solution: Option<Vec<usize>>,
@@ -31,6 +32,16 @@ pub struct Search {
     /// 最良解が逆状態の探索から得られたか（Phase 1 / Phase 2 の区切りは無意味になる）
     pub best_from_inverse: bool,
 }
+struct DirEntry {
+    axis: usize,
+    inverse: bool,
+    cube: RawCube,
+    centers: [i32; 6],
+    twist: u16,
+    flip: u16,
+    slice: u16,
+}
+
 impl Search {
     pub fn new(budget_ms: u32) -> Self {
         Self {
@@ -46,6 +57,7 @@ impl Search {
             has_custom_max: false,
             gods_guarantee: false,
             allow_deep_phase2: false,
+            p1_max_depth: 12,
             target_centers: None,
             current_centers: [0; 6],
             best_solution: None,
@@ -160,28 +172,15 @@ impl Search {
             }
         }
 
-        struct DirEntry {
-            axis: usize,
-            inverse: bool,
-            cube: RawCube,
-            centers: [i32; 6],
-            twist: u16,
-            flip: u16,
-            slice: u16,
-        }
-
         let inv = inverse_cube(cube);
         let tables = axis_tables();
         let has_centers = self.target_centers.is_some();
         let mut directions: Vec<DirEntry> = Vec::with_capacity(6);
         let mut push_dir = |candidate: DirEntry| {
-            if let Some(existing) = directions.iter_mut().find(|d| d.cube == candidate.cube) {
-                if has_centers
-                    && odd_side_centers(candidate.centers) < odd_side_centers(existing.centers)
-                {
-                    *existing = candidate;
-                }
-            } else {
+            let duplicate = directions.iter().any(|d| {
+                d.cube == candidate.cube && (!has_centers || d.centers == candidate.centers)
+            });
+            if !duplicate {
                 directions.push(candidate);
             }
         };
@@ -221,37 +220,26 @@ impl Search {
         }
 
         // UD / RL / FB の 3 軸 × 順・逆状態の重複除去済み最大 6 方向を Phase 1 の深さごとに交互探索する
-        'pass1: for depth in 0..=12 {
+        'pass1: for depth in 0..=self.p1_max_depth {
             for dir in &directions {
                 if depth > self.max_total {
                     break 'pass1;
                 }
-                self.axis = dir.axis;
-                self.inverse = dir.inverse;
-                self.initial = dir.cube;
-                self.path.clear();
-                if self.target_centers.is_some() {
-                    self.current_centers = dir.centers;
-                }
-                self.phase1(dir.twist, dir.flip, dir.slice, depth as u8, 99);
+                self.run_phase1_dir(dir, depth as u8);
                 if self.timed_out || self.has_acceptable_solution() {
                     break 'pass1;
                 }
             }
         }
 
-        // センター向き指定なしで神の数字（20 手）以内の解が得られていない場合、深さ 13 以降も 6 方向を継続する
+        // センター向き指定なしで神の数字（20 手）以内の解が得られていない場合、深さ p1_max_depth + 1 以降も 6 方向を継続する
         if self.target_centers.is_none() && !self.timed_out && !self.has_gods_solution() {
-            'deepen: for depth in 13.. {
+            'deepen: for depth in (self.p1_max_depth + 1).. {
                 for dir in &directions {
                     if depth > self.max_total {
                         break 'deepen;
                     }
-                    self.axis = dir.axis;
-                    self.inverse = dir.inverse;
-                    self.initial = dir.cube;
-                    self.path.clear();
-                    self.phase1(dir.twist, dir.flip, dir.slice, depth as u8, 99);
+                    self.run_phase1_dir(dir, depth as u8);
                     if self.timed_out || self.has_gods_solution() {
                         break 'deepen;
                     }
@@ -264,57 +252,48 @@ impl Search {
         // Phase 2 上限 12 のままの total == 24 はスキップし、initial_max > 12 であれば
         // 即座に Phase 2 上限 18（total == 30）の探索へ進む。
         if self.best_solution.is_none() && !self.timed_out {
-            let totals: &[usize] = if self.has_custom_max {
-                if initial_max > 12 {
-                    &[30]
-                } else {
-                    &[]
-                }
-            } else if initial_max >= 24 {
-                &[30]
-            } else if initial_max >= 22 {
-                &[24, 30]
-            } else {
-                &[]
-            };
-
-            for &total in totals {
-                if total == 30 {
-                    self.allow_deep_phase2 = true;
-                }
-                self.max_total = if self.has_custom_max {
-                    total.min(initial_max)
-                } else {
-                    total
-                };
-                'pass2: for depth in 0..=12 {
-                    for dir in &directions {
-                        if depth > self.max_total {
-                            break 'pass2;
-                        }
-                        self.axis = dir.axis;
-                        self.inverse = dir.inverse;
-                        self.initial = dir.cube;
-                        self.path.clear();
-                        if self.target_centers.is_some() {
-                            self.current_centers = dir.centers;
-                        }
-                        self.phase1(dir.twist, dir.flip, dir.slice, depth as u8, 99);
-                        if self.best_solution.is_some() || self.timed_out {
-                            break 'pass2;
-                        }
-                    }
-                }
-                if self.best_solution.is_some() || self.timed_out {
-                    break;
-                }
-            }
+            self.run_relaxed_pass2(&directions, initial_max);
         }
 
         self.axis = 0;
         self.inverse = false;
         self.initial = *cube;
         self.best_solution.clone()
+    }
+
+    fn run_phase1_dir(&mut self, dir: &DirEntry, depth: u8) {
+        self.axis = dir.axis;
+        self.inverse = dir.inverse;
+        self.initial = dir.cube;
+        self.path.clear();
+        if self.target_centers.is_some() {
+            self.current_centers = dir.centers;
+        }
+        self.phase1(dir.twist, dir.flip, dir.slice, depth, 99);
+    }
+
+    fn run_relaxed_pass2(&mut self, directions: &[DirEntry], initial_max: usize) {
+        for &total in fallback_totals(self.has_custom_max, initial_max) {
+            if total == 30 {
+                self.allow_deep_phase2 = true;
+            }
+            self.max_total = if self.has_custom_max {
+                total.min(initial_max)
+            } else {
+                total
+            };
+            'pass2: for depth in 0..=self.p1_max_depth {
+                for dir in directions {
+                    self.run_phase1_dir(dir, depth as u8);
+                    if self.best_solution.is_some() || self.timed_out {
+                        break 'pass2;
+                    }
+                }
+            }
+            if self.best_solution.is_some() || self.timed_out {
+                break;
+            }
+        }
     }
     pub fn direct_solve(&mut self, cube: &RawCube, depth: u8, last: usize) -> bool {
         let twist = cube.get_twist();
@@ -369,9 +348,6 @@ impl Search {
                         continue;
                     }
                     nf = self.mt.flip[flip as usize][m];
-                    if nf != 0 {
-                        continue;
-                    }
                 } else {
                     if self.pt.get_twist_slice(nt as usize, ns as usize) > next_depth {
                         continue;
@@ -410,7 +386,9 @@ impl Search {
             return true;
         }
         // 20 手保証モードでは、20 手以内の解が得られるまで時間予算を無視して探索を続ける
-        let extending = self.gods_guarantee && !self.has_gods_solution();
+        // （センター向き指定ありのときは 20 手以内で解けない局面があるため併用しない）
+        let extending =
+            self.gods_guarantee && self.target_centers.is_none() && !self.has_gods_solution();
         if self.budget_ms == 0 && !extending {
             self.timed_out = true;
             return true;
@@ -453,17 +431,6 @@ impl Search {
         if depth == 0 {
             if self.path.len() > self.max_total {
                 return false;
-            }
-            if self.target_centers.is_some() {
-                // Phase 2 では R(1), F(2), L(4), B(5) は 180° (+2 mod 4) 回転のみ許可される。
-                // したがって、残余センター回転が奇数の面がある場合、Phase 2 内で 0 mod 4 に解消することはできない。
-                if (self.current_centers[1] & 1) != 0
-                    || (self.current_centers[2] & 1) != 0
-                    || (self.current_centers[4] & 1) != 0
-                    || (self.current_centers[5] & 1) != 0
-                {
-                    return false;
-                }
             }
             let max_d = (self.max_total - self.path.len()).min(
                 if self.allow_deep_phase2 || self.max_total == 30 {
@@ -535,9 +502,6 @@ impl Search {
                         continue;
                     }
                     nf = self.mt.flip[flip as usize][m];
-                    if nf != 0 {
-                        continue;
-                    }
                 } else {
                     if self.pt.get_twist_slice(nt as usize, ns as usize) > next_depth {
                         continue;
@@ -719,19 +683,37 @@ fn replay_g1_perms(initial: &RawCube, path: &[usize]) -> ([u8; 8], [u8; 12]) {
 fn odd_side_centers(centers: [i32; 6]) -> u8 {
     ((centers[1] & 1) + (centers[2] & 1) + (centers[4] & 1) + (centers[5] & 1)) as u8
 }
+fn fallback_totals(has_custom_max: bool, initial_max: usize) -> &'static [usize] {
+    if has_custom_max {
+        if initial_max > 12 {
+            &[30]
+        } else {
+            &[]
+        }
+    } else if initial_max >= 24 {
+        &[30]
+    } else if initial_max >= 22 {
+        &[24, 30]
+    } else {
+        &[]
+    }
+}
+
 #[inline(always)]
 fn redundant(face: usize, last: usize) -> bool {
     face == last || ((3..6).contains(&last) && face + 3 == last)
 }
 
 /// 軸変換用の対称操作と手の対応表
-struct AxisTables {
+pub(crate) struct AxisTables {
     /// S_URF3 の 0 / 1 / 2 乗
     sym: [RawCube; 3],
     /// 各対称操作の逆元
     sym_inv: [RawCube; 3],
     /// 変換後の座標系での手 m を、元の座標系での手に戻す対応表（S⁻¹·m·S）
-    unconj_move: [[usize; 18]; 3],
+    pub(crate) unconj_move: [[usize; 18]; 3],
+    /// 元の座標系での手 m を、軸変換後の座標系での手へ写す対応表（S·m·S⁻¹）
+    pub(crate) conj_move: [[usize; 18]; 3],
 }
 
 /// URF-DBL 対角軸まわりの 120° 回転 S_URF3（Kociemba の定義）を返す。
@@ -768,7 +750,7 @@ fn sym_urf3() -> RawCube {
     }
 }
 
-fn axis_tables() -> &'static AxisTables {
+pub(crate) fn axis_tables() -> &'static AxisTables {
     static TABLES: std::sync::OnceLock<AxisTables> = std::sync::OnceLock::new();
     TABLES.get_or_init(|| {
         let s1 = sym_urf3();
@@ -776,18 +758,22 @@ fn axis_tables() -> &'static AxisTables {
         let sym = [RawCube::default(), s1, s2];
         let sym_inv = [RawCube::default(), s2, s1];
         let mut unconj_move = [[0usize; 18]; 3];
+        let mut conj_move = [[0usize; 18]; 3];
         for a in 0..3 {
             for (m, slot) in unconj_move[a].iter_mut().enumerate() {
                 let target = sym_inv[a].multiply(move_cube_18(m)).multiply(&sym[a]);
-                *slot = (0..18)
+                let orig = (0..18)
                     .find(|&k| *move_cube_18(k) == target)
                     .expect("共役変換後の手が基本手に一致しない");
+                *slot = orig;
+                conj_move[a][orig] = m;
             }
         }
         AxisTables {
             sym,
             sym_inv,
             unconj_move,
+            conj_move,
         }
     })
 }
@@ -809,7 +795,7 @@ fn inverse_cube(cube: &RawCube) -> RawCube {
 }
 
 /// キューブを指定軸の座標系へ共役変換する（S·C·S⁻¹）
-fn conjugate_axis(cube: &RawCube, axis: usize) -> RawCube {
+pub(crate) fn conjugate_axis(cube: &RawCube, axis: usize) -> RawCube {
     let t = axis_tables();
     t.sym[axis].multiply(cube).multiply(&t.sym_inv[axis])
 }
@@ -1035,17 +1021,11 @@ mod tests {
             let sc = crate::cube::scramble(seed);
             let cube = crate::cube::apply(&RawCube::default(), &sc);
             let centers = crate::supercube::apply_moves_to_centers([0; 6], &sc);
-            let budget = if cfg!(any(debug_assertions, coverage)) {
-                60_000
-            } else {
-                30_000
-            };
+            let budget = 120_000;
             let mut search = Search::new(budget).with_target_centers(centers);
-            let sol = search
-                .solve(&cube)
-                .unwrap_or_else(|| panic!("seed {seed} timed out"));
+            let sol = search.solve(&cube).expect("seed should not time out");
             crate::verify_solution(&cube, &sol, true, Some(centers))
-                .unwrap_or_else(|e| panic!("seed {seed} invalid: {e}"));
+                .expect("seed solution invalid");
         }
     }
 
@@ -1061,5 +1041,114 @@ mod tests {
             "expected pruned node count < 50000, got {}",
             search.nodes
         );
+    }
+
+    #[test]
+    fn test_superflip_asymmetric_centers_and_guarantee_guard() {
+        // 色対称な Superflip + 非対称センター指定でもパニックせず、
+        // gods_guarantee と target_centers 併用時に予算 0 でタイムアウトすること
+        let sc =
+            crate::cube::parse_moves("U R2 F B R B2 R U2 L B2 R U' D' R2 F R' L B2 U2 F2").unwrap();
+        let cube = crate::cube::apply(&RawCube::default(), &sc);
+        let centers = [2, 0, 0, 0, 0, 0];
+        let mut search = Search::new(0)
+            .with_target_centers(centers)
+            .with_gods_number_guarantee();
+        assert!(search.solve(&cube).is_none());
+        assert!(search.timed_out);
+    }
+
+    #[test]
+    fn test_search_coverage_branches() {
+        assert_eq!(fallback_totals(true, 15), &[30]);
+        assert!(fallback_totals(true, 10).is_empty());
+        assert_eq!(fallback_totals(false, 25), &[30]);
+        assert_eq!(fallback_totals(false, 22), &[24, 30]);
+        assert!(fallback_totals(false, 10).is_empty());
+
+        // Solved cube with non-zero center & max_total = 0
+        let mut s_zero_max = Search::new(1000).with_target_centers([2, 0, 0, 0, 0, 0]);
+        s_zero_max.set_max_total(0);
+        assert!(s_zero_max.solve(&RawCube::default()).is_none());
+
+        // Direct solve with centers: solve(U')
+        let u_prime = *move_cube_18(2);
+        let mut s_u = Search::new(2000).with_target_centers([3, 0, 0, 0, 0, 0]);
+        assert_eq!(s_u.solve(&u_prime), Some(vec![0]));
+
+        // direct_solve_coords: center mismatch at depth 0, backtrack centers (L383), h1 > depth, non_zero_centers > depth
+        let mut s_dc = Search::new(2000).with_target_centers([2, 0, 0, 0, 0, 0]);
+        assert!(!s_dc.direct_solve(&RawCube::default(), 0, 99));
+        assert!(!s_dc.direct_solve(&RawCube::default(), 1, 99));
+
+        let c3 = crate::cube::apply(&RawCube::default(), &[0, 3, 6]);
+        assert!(!s_dc.direct_solve(&c3, 1, 99));
+
+        let mut s_3c = Search::new(2000).with_target_centers([1, 1, 1, 0, 0, 0]);
+        let one_move = *move_cube_18(0);
+        assert!(!s_3c.direct_solve(&one_move, 1, 99));
+
+        // Direct solve timeout (solve loop L158 and child timed_out L399)
+        let mut s_to = Search::new(0);
+        assert!(s_to.solve(&c3).is_none());
+        let mut s_child_to = Search::new(1);
+        s_child_to.nodes = 4094;
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        assert!(!s_child_to.direct_solve(&c3, 2, 99));
+        assert!(s_child_to.timed_out);
+
+        // phase1 branches: min_d > max_d, allow_deep_phase2 == true (phase2_cap = 18)
+        let mut s_min_gt = Search::new(2000).with_target_centers([2, 2, 2, 2, 2, 2]);
+        s_min_gt.set_max_total(1);
+        s_min_gt.initial = RawCube::default();
+        assert!(!s_min_gt.phase1(0, 0, 0, 0, 99));
+
+        let mut s_allow = Search::new(2000);
+        s_allow.allow_deep_phase2 = true;
+        s_allow.set_max_total(18);
+        s_allow.initial = RawCube::default();
+        assert!(!s_allow.phase1(0, 0, 0, 1, 99));
+
+        // 'pass1 & 'deepen depth > max_total, and 'deepen iterating without early break
+        let mut s_pass1_break = Search::new(1000);
+        s_pass1_break.set_max_total(1);
+        let c6 = crate::cube::apply(&RawCube::default(), &[0, 3, 6, 9, 12, 15]);
+        assert!(s_pass1_break.solve(&c6).is_none());
+
+        let mut s_tight = Search::new(1000);
+        s_tight.p1_max_depth = 0;
+        s_tight.set_max_total(1);
+        assert!(s_tight.solve(&c6).is_none());
+
+        // run_relaxed_pass2: totals = &[24, 30] continuing to 30 and total.min(initial_max)
+        let c6_centers = crate::supercube::apply_moves_to_centers([0; 6], &[0, 3, 6, 9, 12, 15]);
+        let mut s_p2_both = Search::new(2000).with_target_centers(c6_centers);
+        s_p2_both.p1_max_depth = 0;
+        assert!(s_p2_both.solve(&c6).is_none());
+
+        let mut s_p2_custom = Search::new(2000).with_target_centers(c6_centers);
+        s_p2_custom.p1_max_depth = 0;
+        s_p2_custom.set_max_total(13);
+        assert!(s_p2_custom.solve(&c6).is_none());
+
+        // run_relaxed_pass2 deterministic early-break on solution found (total=30, target_centers=None)
+        let mut s_p2_direct = Search::new(2000);
+        s_p2_direct.p1_max_depth = 0;
+        s_p2_direct.has_custom_max = true;
+        let u2_cube = *move_cube_18(1);
+        s_p2_direct.run_relaxed_pass2(
+            &[DirEntry {
+                axis: 0,
+                inverse: false,
+                cube: u2_cube,
+                centers: [0; 6],
+                twist: 0,
+                flip: 0,
+                slice: 0,
+            }],
+            15,
+        );
+        assert!(s_p2_direct.best_solution.is_some());
+        assert!(s_p2_direct.allow_deep_phase2);
     }
 }

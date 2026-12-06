@@ -406,3 +406,74 @@ fn test_end_to_end_specific_scramble() {
         "完全に初期状態に戻るべき、または24通りの完成状態のいずれか"
     );
 }
+
+#[test]
+fn test_solver_state_and_non_lib_coverage() {
+    let mut cube = Cube::new();
+    cube.apply_move(Move::R);
+    assert!(solver::solve_with_progress(&cube, 4, false, None).found);
+
+    // DBL 以外の Gray を含む場合の prepare_target_raw_cube
+    let mut gray_non_dbl = Cube::new();
+    gray_non_dbl.stickers[0].color = rubiks_cube_2x2::cube::Color::Gray;
+    assert!(!solver::solve(&gray_non_dbl, 4, true).found);
+
+    // 色揃いだが向き不一致
+    let mut mis = Cube::new();
+    for s in &mut mis.stickers {
+        s.orientation = 0;
+    }
+    assert!(!solver::solve(&mis, 2, false).found);
+
+    // SolverState の全ライフサイクル
+    let mut scram4 = Cube::new();
+    for m in [
+        Move::R,
+        Move::U,
+        Move::Rp,
+        Move::Up,
+        Move::R,
+        Move::U,
+        Move::Rp,
+        Move::Up,
+    ] {
+        scram4.apply_move(m);
+    }
+    let mut st = solver::SolverState::new(&scram4, 14, false);
+    assert!(st.get_solution().is_none());
+    assert!((0.1..1.0).contains(&st.estimate_progress()));
+    let mut steps = 0usize;
+    while !st.process_chunk(100).1 {
+        steps += 1;
+    }
+    assert!(steps >= 1);
+    assert!(st.get_solution().unwrap().found);
+    assert_eq!(st.estimate_progress(), 1.0);
+    assert_eq!(st.process_chunk(100), (0, true));
+
+    let solved = Cube::new();
+    let mut st_solved = solver::SolverState::new(&solved, 4, true);
+    assert_eq!(st_solved.estimate_progress(), 0.5);
+    assert_eq!(st_solved.process_chunk(100), (1, true));
+    assert!(st_solved.get_solution().unwrap().found);
+
+    let mut st_invalid = solver::SolverState::new(&gray_non_dbl, 4, false);
+    assert_eq!(st_invalid.process_chunk(100), (1, true));
+    assert!(!st_invalid.get_solution().unwrap().found);
+
+    let mut deep = Cube::new();
+    for m in [Move::R, Move::U, Move::F, Move::L, Move::D] {
+        deep.apply_move(m);
+    }
+    let mut st_deep = solver::SolverState::new(&deep, 0, false);
+    assert_eq!(st_deep.process_chunk(100), (1, true));
+    assert!(!st_deep.get_solution().unwrap().found);
+
+    // Search::solve の max_nodes 打ち切り（non-test rlib インスタンス用）
+    let mut s = solver::search::Search::new();
+    s.max_nodes = 1;
+    let rc_two = solver::coord::RawCube::default()
+        .multiply(solver::coord::move_cube_18(0))
+        .multiply(solver::coord::move_cube_18(9));
+    assert!(s.solve(&rc_two, 5).is_none());
+}

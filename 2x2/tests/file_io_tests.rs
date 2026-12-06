@@ -105,3 +105,13 @@ fn test_legacy_format_compatibility() {
     // [1,2,0,3] パターンの index 0 は 1
     assert_eq!(cube.stickers[0].orientation, 1);
 }
+
+#[test]
+fn test_from_file_format_fallback_when_restore_fails() {
+    let content = "WWWW\nWWWWWWWWWWWWWWWW\nWWWW";
+    let cube = Cube::from_file_format(content).unwrap();
+    assert_eq!(cube.stickers[0].orientation, 1);
+    assert_eq!(cube.stickers[1].orientation, 2);
+    assert_eq!(cube.stickers[2].orientation, 0);
+    assert_eq!(cube.stickers[3].orientation, 3);
+}

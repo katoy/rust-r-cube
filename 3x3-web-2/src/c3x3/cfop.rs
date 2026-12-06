@@ -100,9 +100,7 @@ pub fn solve(cube: &RawCube, budget_ms: u32) -> Result<CfopResult, String> {
     });
 
     current = apply(&current, &pll_moves);
-    if current != RawCube::default() {
-        return Err("CFOP解法の検証に失敗しました。".to_string());
-    }
+    verify_cfop_solved(&current)?;
 
     let mut total_moves = Vec::new();
     for p in &all_phases {
@@ -114,6 +112,13 @@ pub fn solve(cube: &RawCube, budget_ms: u32) -> Result<CfopResult, String> {
         phases: all_phases,
         nodes: state.nodes,
     })
+}
+
+fn verify_cfop_solved(c: &RawCube) -> Result<(), String> {
+    if *c != RawCube::default() {
+        return Err("CFOP解法の検証に失敗しました。".to_string());
+    }
+    Ok(())
 }
 
 // -------------------------------------------------------------
@@ -813,5 +818,11 @@ mod tests {
         assert!(redundant(2, 5)); // 2 + 3 == 5 (FとB)
         assert!(!redundant(0, 1)); // UとRは非冗長
         assert!(!redundant(3, 0)); // DとU (順序固定)
+    }
+
+    #[test]
+    fn test_verify_cfop_solved_branches() {
+        assert!(verify_cfop_solved(&RawCube::default()).is_ok());
+        assert!(verify_cfop_solved(crate::coord::move_cube_18(0)).is_err());
     }
 }

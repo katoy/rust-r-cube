@@ -7,10 +7,7 @@ use crate::error::{CubeError, Result};
 pub fn validate_colors(colors: &[Color; crate::cube::NUM_STICKERS]) -> Result<()> {
     let mut counts = [0usize; 7]; // Color Enum の数に合わせて7 (Grayを含む)
     for &color in colors {
-        let idx = color as usize;
-        if idx < 7 {
-            counts[idx] += 1;
-        }
+        counts[color as usize] += 1;
     }
 
     // 各色が9つずつあるかチェック

@@ -378,6 +378,83 @@ function checkArtifactFreshness() {
   }
 }
 
+// 7. 解法妥当性の独立二重検証ゲート [F8]
+// Rust・TS 双方の最終出口に独立検算器が存在し、内部探索モデル / WASM へ同根依存しないことを検査
+function checkSolutionVerificationGate() {
+  const libPath = path.join(rootDir, "src/lib.rs");
+  if (fs.existsSync(libPath)) {
+    const content = stripLineComments(fs.readFileSync(libPath, "utf-8"));
+    if (!content.includes("verifier::verify_result_data(")) {
+      reportError(
+        "F8-SOLUTION-VERIFICATION-GATE",
+        "src/lib.rs",
+        1,
+        "solve_state_with_algorithm の出口に verifier::verify_result_data( による独立検算がありません。",
+      );
+    }
+  }
+
+  const c2x2ModPath = path.join(rootDir, "src/c2x2/mod.rs");
+  if (fs.existsSync(c2x2ModPath)) {
+    const content = stripLineComments(fs.readFileSync(c2x2ModPath, "utf-8"));
+    if (!content.includes("verifier::verify_result_data(")) {
+      reportError(
+        "F8-SOLUTION-VERIFICATION-GATE",
+        "src/c2x2/mod.rs",
+        1,
+        "2x2 ソルバーの出口に verifier::verify_result_data( による独立検算がありません。",
+      );
+    }
+  }
+
+  const verifierRsPath = path.join(rootDir, "src/verifier.rs");
+  if (fs.existsSync(verifierRsPath)) {
+    const content = maskRustTestModules(
+      stripLineComments(fs.readFileSync(verifierRsPath, "utf-8")),
+    );
+    const forbiddenRe =
+      /\b(?:crate::coord|crate::c3x3|crate::c2x2|RawCube|move_cube_18)\b/;
+    const m = forbiddenRe.exec(content);
+    if (m) {
+      reportError(
+        "F8-SOLUTION-VERIFICATION-GATE",
+        "src/verifier.rs",
+        lineOf(content, m.index),
+        `独立検算器 src/verifier.rs が内部探索モデル (${m[0]}) に依存しています（同根依存禁止）。`,
+      );
+    }
+  }
+
+  const solverClientPath = path.join(rootDir, "web/solver-client.ts");
+  if (fs.existsSync(solverClientPath)) {
+    const content = stripLineComments(
+      fs.readFileSync(solverClientPath, "utf-8"),
+    );
+    if (!content.includes("verifySolutionResult(")) {
+      reportError(
+        "F8-SOLUTION-VERIFICATION-GATE",
+        "web/solver-client.ts",
+        1,
+        "SolverClient の応答受付時に verifySolutionResult( による独立検証が行われていません。",
+      );
+    }
+  }
+
+  const tsVerifierPath = path.join(rootDir, "web/solution-verifier.ts");
+  if (fs.existsSync(tsVerifierPath)) {
+    const content = stripLineComments(fs.readFileSync(tsVerifierPath, "utf-8"));
+    const wasmMatch = /pkg\/cube_studio/.exec(content);
+    if (wasmMatch) {
+      reportError(
+        "F8-SOLUTION-VERIFICATION-GATE",
+        "web/solution-verifier.ts",
+        lineOf(content, wasmMatch.index),
+        "TypeScript 独立検算器 web/solution-verifier.ts は WASM (pkg/cube_studio) に依存してはいけません。",
+      );
+    }
+  }
+}
+
 console.log("🔍 コードレビュー・ガードレール静的検証を実行中...");
 checkRustDebugAssertions();
 checkFileReadOrder();
@@ -385,6 +462,7 @@ checkPathNormalization();
 checkServiceWorkerCache();
 checkThreeDispose();
 checkArtifactFreshness();
+checkSolutionVerificationGate();
 
 if (hasErrors) {
   console.error("\n❌ レビュー・ガードレール検査でエラーが検出されました。");

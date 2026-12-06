@@ -1,4 +1,8 @@
 import type { Reply, ResultData } from "./model";
+import {
+  verifySolutionResult,
+  type VerifySolutionRequest,
+} from "./solution-verifier";
 export class SolverClient {
   private worker?: Worker;
   private generation = 0;
@@ -7,6 +11,7 @@ export class SolverClient {
   private pending?: {
     id: number;
     revision: number;
+    request: VerifySolutionRequest;
     resolve: (data: ResultData) => void;
     reject: (error: Error) => void;
   };
@@ -20,6 +25,7 @@ export class SolverClient {
       message: string,
       isInitError?: boolean,
     ) => void,
+    private wasmModule?: WebAssembly.Module,
   ) {
     this.restart();
   }
@@ -37,6 +43,7 @@ export class SolverClient {
     this.worker = new Worker(new URL("./solver.worker.ts", import.meta.url), {
       type: "module",
     });
+    this.worker.postMessage({ kind: "init", module: this.wasmModule });
     this.timer = window.setTimeout(
       () =>
         this.fail(
@@ -66,8 +73,14 @@ export class SolverClient {
         clearTimeout(this.timer);
         const pending = this.pending;
         this.pending = undefined;
-        if (data.result) pending.resolve(data.result);
-        else pending.reject(new Error(data.error || "探索に失敗しました。"));
+        if (data.result) {
+          try {
+            verifySolutionResult(pending.request, data.result);
+            pending.resolve(data.result);
+          } catch (error) {
+            pending.reject(error as Error);
+          }
+        } else pending.reject(new Error(data.error || "探索に失敗しました。"));
       }
     };
     return this.readyPromise;
@@ -95,7 +108,18 @@ export class SolverClient {
     this.disposeRequest();
     return new Promise<ResultData>((resolve, reject) => {
       const id = ++this.nextId;
-      this.pending = { id, revision, resolve, reject };
+      this.pending = {
+        id,
+        revision,
+        request: {
+          state,
+          includeOrientation,
+          centerRotations,
+          cubeType,
+        },
+        resolve,
+        reject,
+      };
       // 3x3 の Kociemba でセンター向きを考慮しない場合、エンジンは 20 手以内の解が見つかるまで
       // 予算を超えて探索を続けるため、強制終了せず取り消し操作（cancel）にのみ委ねる
       const guaranteesGodsNumber =

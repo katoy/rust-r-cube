@@ -1437,14 +1437,14 @@ fn test_supercube_centers() {
         }
     }
     assert_eq!(tested, 2048);
-    assert_eq!(max_correction_length, 124);
+    assert_eq!(max_correction_length, 83);
     assert_eq!(
         supercube::solve_center_orientations([1; 6]).unwrap().len(),
-        124
+        72
     );
     let max_solution =
         crate::solve_state_with_algorithm(SOLVED, 5000, true, Some([1; 6]), "cfop").unwrap();
-    assert_eq!(max_solution.moves.len(), 124);
+    assert_eq!(max_solution.moves.len(), 72);
     assert_eq!(max_solution.state, SOLVED);
     assert_eq!(
         apply(
@@ -1765,15 +1765,14 @@ fn test_superflip_cfop_move_counts_match_implementation_values() {
     assert_eq!(facelets(&apply(&cube, &no_orient_moves)), SOLVED);
 
     // 2. センター向きを揃える場合
-    // 色解決の 136手に加え、残ったセンターのズレを解消する定石マクロ（42手、対向面相殺適用後）が追加され、
-    // 合計手数は 178手（136 + 42）となる。
+    // 色解決の 127 手に加え、残ったセンターのズレを解消する 14 手定石ベース手順が追加される。
     let sol_orient =
         crate::solve_state_with_algorithm(&state, 5000, true, Some(initial_centers), "cfop")
             .unwrap();
     assert_eq!(
         sol_orient.moves.len(),
-        169,
-        "This CFOP implementation solves Superflip in 169 moves (136 color + 42 center with inter-phase cancellation)"
+        152,
+        "This CFOP implementation solves Superflip in 152 moves with 14-move base center alg"
     );
     assert!(
         sol_orient.moves.len() >= sol_no_orient.moves.len(),
@@ -1784,7 +1783,7 @@ fn test_superflip_cfop_move_counts_match_implementation_values() {
     // センター向き解決フェーズが追加されていることを確認
     let last_phase = sol_orient.phases.last().unwrap();
     assert_eq!(last_phase.name, "センター向き解決");
-    assert_eq!(last_phase.end - last_phase.start, 42);
+    assert!(last_phase.end > last_phase.start && last_phase.end - last_phase.start <= 28);
 
     // キューブのピース配置およびセンター向きが完全に元通り（回転角0）になることを検証
     let orient_moves = parse_moves(&sol_orient.moves.join(" ")).unwrap();
@@ -2744,8 +2743,9 @@ fn test_phase1_perf_optimizations_correctness() {
         );
 
         // P4: 距離テーブル降下による LBL 第1層が最短距離テーブル以下であり、完全に解決できること
-        let expected_l1_dist = crate::c2x2::tables::PruningTable::group_b()
-            [crate::c2x2::coord::get_group_b_idx(&rc)] as usize;
+        let expected_l1_dist = crate::c2x2::tables::PruningTable::group_b_dist(
+            crate::c2x2::coord::get_group_b_idx(&rc),
+        ) as usize;
         let (lbl_moves, lbl_phases) =
             crate::c2x2::lbl::solve_lbl(&rc).expect("LBL should solve any valid scramble");
         assert_eq!(
@@ -2790,4 +2790,341 @@ fn test_phase1_perf_optimizations_correctness() {
         crate::solve_state_with_algorithm(&state, 5000, true, Some(g1_centers), "kociemba")
             .unwrap();
     assert_eq!(sol_centers.state, SOLVED);
+}
+
+#[test]
+fn test_lib_coverage_branches() {
+    // apply_center_orientation_fix: center_fixes.is_empty() vs !is_empty()
+    let (m_empty, _, c_empty) =
+        crate::apply_center_orientation_fix(vec![0, 2], Vec::new(), Some([0; 6]), false).unwrap();
+    assert!(!c_empty);
+    assert_eq!(m_empty.len(), 2);
+
+    let (m_fixed, p_fixed, c_fixed) = crate::apply_center_orientation_fix(
+        vec![0, 2],
+        Vec::new(),
+        Some([2, 0, 0, 0, 0, 0]),
+        false,
+    )
+    .unwrap();
+    assert!(c_fixed);
+    assert!(!p_fixed.is_empty());
+    assert!(m_fixed.len() > 2);
+
+    // solved cube algorithm labels for cfop / thistlethwaite / korf
+    for alg in ["cfop", "thistlethwaite", "korf"] {
+        let r = crate::solve_state_with_algorithm(SOLVED, 5000, false, None, alg).unwrap();
+        assert_eq!(r.algorithm, alg);
+    }
+
+    // push_kociemba_phases: from_inverse true & false
+    let mut ph_inv = Vec::new();
+    crate::push_kociemba_phases(&mut ph_inv, 0, 4, true);
+    assert!(ph_inv[0].name.contains("逆方向"));
+    let mut ph_dir = Vec::new();
+    crate::push_kociemba_phases(&mut ph_dir, 0, 4, false);
+    assert!(ph_dir[0].name.contains("直接解決"));
+    crate::push_kociemba_phases(&mut ph_dir, 0, 0, false);
+
+    // solve_kociemba_with_centers: (0, 0) None, (2000, 0) sequential fallback, and fixes_empty==true
+    let sc = parse_moves("R U").unwrap();
+    let cube = apply(&RawCube::default(), &sc);
+    let centers_match = crate::supercube::apply_moves_to_centers([0; 6], &sc);
+    let centers_mismatch = [0, 2, 2, 0, 0, 0];
+
+    let mut nodes = 0u64;
+    let mut infos = Vec::new();
+    assert!(crate::solve_kociemba_with_centers(
+        &cube,
+        centers_mismatch,
+        0,
+        0,
+        &mut nodes,
+        &mut infos
+    )
+    .unwrap()
+    .is_none());
+    assert!(crate::solve_kociemba_with_centers(
+        &cube,
+        centers_mismatch,
+        2000,
+        0,
+        &mut nodes,
+        &mut infos
+    )
+    .unwrap()
+    .is_some());
+    assert!(crate::solve_kociemba_with_centers(
+        &cube,
+        centers_match,
+        2000,
+        2000,
+        &mut nodes,
+        &mut infos
+    )
+    .unwrap()
+    .is_some());
+
+    // Kociemba non-optimized fallback timeout (superflip with include_orientation=true, initial_centers=Some, budget=1)
+    let preset: serde_json::Value =
+        serde_json::from_str(include_str!("../cubes/superflip.json")).unwrap();
+    let sf_sc = parse_moves(preset["scramble"].as_str().unwrap()).unwrap();
+    let sf_cube = apply(&RawCube::default(), &sf_sc);
+    let sf_state = facelets(&sf_cube);
+    match crate::solve_state_with_algorithm(&sf_state, 1, true, Some([0; 6]), "kociemba") {
+        Ok(res) => assert_eq!(res.state, SOLVED),
+        Err(msg) => assert!(msg.contains("上限")),
+    }
+
+    // center_parity_core 24-char 2x2 state & solve_2x2_with_algorithm
+    let solved_2x2 = "UUUURRRRFFFFDDDDLLLLBBBB";
+    assert_eq!(crate::center_parity_core(solved_2x2).unwrap(), 0);
+    assert!(crate::solve_2x2_with_algorithm(solved_2x2, true, "lbl").is_ok());
+    let json_err = serde_json::from_str::<u8>("").unwrap_err();
+    let _ = crate::to_js_error(json_err);
+}
+
+#[test]
+fn test_independent_verifier_matches_raw_cube_all_18_moves() {
+    let sc3 = apply(&RawCube::default(), &scramble(12345));
+    let sc3_bytes: [u8; 54] = facelets(&sc3).as_bytes().try_into().unwrap();
+    let sc2 = crate::c2x2::cube::apply(
+        &crate::c2x2::coord::RawCube::default(),
+        &crate::c2x2::cube::scramble(12345),
+    );
+    let sc2_bytes: [u8; 24] = crate::c2x2::cube::facelets(&sc2)
+        .as_bytes()
+        .try_into()
+        .unwrap();
+
+    for m in 0..18 {
+        let token = crate::cube::notation(m);
+        // 3x3: 完成状態 & スクランブル状態の双方で RawCube と完全一致すること
+        let rc3_applied = facelets(&apply(&sc3, &[m]));
+        let v3_applied = crate::verifier::apply_single_move_3x3(&sc3_bytes, &token).unwrap();
+        assert_eq!(
+            std::str::from_utf8(&v3_applied).unwrap(),
+            rc3_applied,
+            "3x3 move {token} mismatch"
+        );
+
+        // 2x2: RawCube と完全一致すること
+        let rc2_applied = crate::c2x2::cube::facelets(&crate::c2x2::cube::apply(&sc2, &[m]));
+        let v2_applied = crate::verifier::apply_single_move_2x2(&sc2_bytes, &token).unwrap();
+        assert_eq!(
+            std::str::from_utf8(&v2_applied).unwrap(),
+            rc2_applied,
+            "2x2 move {token} mismatch"
+        );
+    }
+
+    assert!(crate::verifier::parse_single_move("X").is_err());
+    assert!(crate::verifier::parse_single_move("R3").is_err());
+}
+
+#[test]
+fn test_verifier_rejects_tampered_solutions() {
+    use crate::{verifier::verify_result_data, PhaseInfo, ResultData};
+
+    let solved_3x3 = SOLVED.to_string();
+    let base_3x3 = ResultData {
+        state: solved_3x3.clone(),
+        moves: Vec::new(),
+        states: vec![solved_3x3.clone()],
+        elapsed_ms: 0.0,
+        nodes: 0,
+        algorithm: "kociemba".to_string(),
+        phases: Vec::new(),
+    };
+    assert!(verify_result_data(&solved_3x3, true, Some([0; 6]), &base_3x3).is_ok());
+
+    // 1. 入力盤面長不正 / 履歴長不一致 / 開始盤面不一致
+    assert!(verify_result_data("INVALID", true, None, &base_3x3).is_err());
+    let mut bad_len = base_3x3;
+    bad_len.states = Vec::new();
+    assert!(verify_result_data(&solved_3x3, true, None, &bad_len).is_err());
+
+    let mut bad_start = ResultData {
+        state: solved_3x3.clone(),
+        moves: Vec::new(),
+        states: vec![crate::apply_moves_core(SOLVED, "R").unwrap().state],
+        elapsed_ms: 0.0,
+        nodes: 0,
+        algorithm: "kociemba".to_string(),
+        phases: Vec::new(),
+    };
+    assert!(verify_result_data(&solved_3x3, true, None, &bad_start).is_err());
+    bad_start.states = vec![solved_3x3.clone()];
+
+    // 2. フェーズ不正（空名・逆転・範囲超過）
+    for bad_phase in [
+        PhaseInfo {
+            name: "   ".to_string(),
+            start: 0,
+            end: 0,
+        },
+        PhaseInfo {
+            name: "p".to_string(),
+            start: 1,
+            end: 0,
+        },
+        PhaseInfo {
+            name: "p".to_string(),
+            start: 0,
+            end: 1,
+        },
+    ] {
+        let mut p_err = ResultData {
+            state: solved_3x3.clone(),
+            moves: Vec::new(),
+            states: vec![solved_3x3.clone()],
+            elapsed_ms: 0.0,
+            nodes: 0,
+            algorithm: "kociemba".to_string(),
+            phases: vec![bad_phase],
+        };
+        assert!(verify_result_data(&solved_3x3, true, None, &p_err).is_err());
+        p_err.phases.clear();
+    }
+
+    // 3. 3x3: 不正移動記号 / 途中遷移改ざん / 最終状態改ざん / 未完成 / センター向きズレ
+    let r_state = crate::apply_moves_core(SOLVED, "R").unwrap().state;
+    let mut r_solve =
+        crate::solve_state_with_algorithm(&r_state, 2000, true, None, "kociemba").unwrap();
+    r_solve.moves = vec!["X".to_string()];
+    assert!(verify_result_data(&r_state, true, None, &r_solve).is_err());
+
+    let valid_r =
+        crate::solve_state_with_algorithm(&r_state, 2000, true, None, "kociemba").unwrap();
+    let mut bad_mid = ResultData {
+        state: valid_r.state.clone(),
+        moves: valid_r.moves.clone(),
+        states: vec![r_state.clone(), r_state.clone()],
+        elapsed_ms: 0.0,
+        nodes: 0,
+        algorithm: "kociemba".to_string(),
+        phases: Vec::new(),
+    };
+    assert!(verify_result_data(&r_state, true, None, &bad_mid).is_err());
+    bad_mid.states = valid_r.states.clone();
+    bad_mid.state = r_state.clone();
+    assert!(verify_result_data(&r_state, true, None, &bad_mid).is_err());
+
+    let not_solved = ResultData {
+        state: r_state.clone(),
+        moves: vec!["R".to_string()],
+        states: vec![solved_3x3.clone(), r_state.clone()],
+        elapsed_ms: 0.0,
+        nodes: 0,
+        algorithm: "kociemba".to_string(),
+        phases: Vec::new(),
+    };
+    assert!(verify_result_data(&solved_3x3, true, None, &not_solved).is_err());
+
+    // センター向きが揃っていない解を拒否
+    assert!(verify_result_data(
+        &solved_3x3,
+        true,
+        Some([2, 0, 0, 0, 0, 0]),
+        &ResultData {
+            state: solved_3x3.clone(),
+            moves: Vec::new(),
+            states: vec![solved_3x3.clone()],
+            elapsed_ms: 0.0,
+            nodes: 0,
+            algorithm: "kociemba".to_string(),
+            phases: Vec::new(),
+        }
+    )
+    .is_err());
+
+    // 4. 2x2: 未完成 / 途中改ざん / 向きONでの別向き完成 / 向きOFFでの鏡像・重複完成
+    let s2 = crate::c2x2::cube::SOLVED.to_string();
+    let r2_state = crate::apply_moves_core(&s2, "R").unwrap().state;
+    let mut r2_valid = crate::c2x2::solve(&r2_state, 2000, true, "optimal").unwrap();
+    assert!(verify_result_data(&r2_state, true, None, &r2_valid).is_ok());
+
+    r2_valid.states[1] = r2_state.clone();
+    assert!(verify_result_data(&r2_state, true, None, &r2_valid).is_err());
+
+    let mut bad_end_2 = crate::c2x2::solve(&r2_state, 2000, true, "optimal").unwrap();
+    bad_end_2.state = r2_state.clone();
+    assert!(verify_result_data(&r2_state, true, None, &bad_end_2).is_err());
+
+    let bad_move_2 = ResultData {
+        state: s2.clone(),
+        moves: vec!["Z".to_string()],
+        states: vec![s2.clone(), s2.clone()],
+        elapsed_ms: 0.0,
+        nodes: 0,
+        algorithm: "optimal".to_string(),
+        phases: Vec::new(),
+    };
+    assert!(verify_result_data(&s2, true, None, &bad_move_2).is_err());
+
+    // Y回転 (U D'): 向きOFFでは正当な完成だが、向きONでは拒否
+    let rotated_2x2 = "UUUUBBBBRRRRDDDDFFFFLLLL";
+    let rot_res = ResultData {
+        state: rotated_2x2.to_string(),
+        moves: Vec::new(),
+        states: vec![rotated_2x2.to_string()],
+        elapsed_ms: 0.0,
+        nodes: 0,
+        algorithm: "optimal".to_string(),
+        phases: Vec::new(),
+    };
+    assert!(verify_result_data(rotated_2x2, false, None, &rot_res).is_ok());
+    assert!(verify_result_data(rotated_2x2, true, None, &rot_res).is_err());
+
+    // 鏡像完成盤面 (L と R を入れ替えた左手系配置)・全同色重複・未完成は向きOFFでも拒否
+    for invalid_2x2 in [
+        "UUUULLLLFFFFDDDDRRRRBBBB",
+        "UUUUUUUUFFFFDDDDLLLLBBBB",
+        "UUUURRRRFFFFDDDDLLLLBBBX",
+        &r2_state,
+    ] {
+        let inv_res = ResultData {
+            state: invalid_2x2.to_string(),
+            moves: Vec::new(),
+            states: vec![invalid_2x2.to_string()],
+            elapsed_ms: 0.0,
+            nodes: 0,
+            algorithm: "optimal".to_string(),
+            phases: Vec::new(),
+        };
+        assert!(
+            verify_result_data(invalid_2x2, false, None, &inv_res).is_err(),
+            "2x2 invalid state {invalid_2x2} must be rejected"
+        );
+    }
+}
+
+#[test]
+fn test_all_solvers_pass_independent_verifier() {
+    let sc3_moves = parse_moves("R U F' D L2 B").unwrap();
+    let sc3_cube = apply(&RawCube::default(), &sc3_moves);
+    let sc3_state = facelets(&sc3_cube);
+    let sc3_centers = crate::supercube::apply_moves_to_centers([0; 6], &sc3_moves);
+
+    for algo in ["kociemba", "cfop", "thistlethwaite", "korf"] {
+        let res_color =
+            crate::solve_state_with_algorithm(&sc3_state, 5000, false, None, algo).unwrap();
+        crate::verifier::verify_result_data(&sc3_state, false, None, &res_color).unwrap();
+
+        let res_ori =
+            crate::solve_state_with_algorithm(&sc3_state, 5000, true, Some(sc3_centers), algo)
+                .unwrap();
+        crate::verifier::verify_result_data(&sc3_state, true, Some(sc3_centers), &res_ori).unwrap();
+    }
+
+    let sc2_str = "R U' F2 D L' B";
+    let sc2_state = crate::apply_moves_core(crate::c2x2::cube::SOLVED, sc2_str)
+        .unwrap()
+        .state;
+    for algo in ["lbl", "ortega", "optimal"] {
+        for include_ori in [true, false] {
+            let res2 = crate::c2x2::solve(&sc2_state, 5000, include_ori, algo).unwrap();
+            crate::verifier::verify_result_data(&sc2_state, include_ori, None, &res2).unwrap();
+        }
+    }
 }

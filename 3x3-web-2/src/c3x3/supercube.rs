@@ -3,10 +3,8 @@ use std::sync::OnceLock;
 fn get_base_alg() -> &'static [usize] {
     static BASE_ALG: OnceLock<Vec<usize>> = OnceLock::new();
     BASE_ALG.get_or_init(|| {
-        crate::cube::parse_moves(
-            "R U R' U' R' F R2 U' R' U' R U R' F' R' L D R F' R' F R F R2 D' R F R F' R' L' R",
-        )
-        .unwrap()
+        // u (U) を -90° (CCW)、f (F) を +90° (CW) 回転させる最短 14 手 HTM 手順
+        crate::cube::parse_moves("B F' R' L U' D F U D' R L' B' F U'").unwrap()
     })
 }
 
@@ -404,5 +402,35 @@ mod tests {
         assert_eq!(opt_phases2[0].end, 2);
         assert_eq!(opt_phases2[1].start, 2);
         assert_eq!(opt_phases2[1].end, 3);
+    }
+
+    #[test]
+    fn test_rotate_two_centers_all_pairs_and_length() {
+        use crate::coord::RawCube;
+        use crate::cube::apply;
+
+        let solved = RawCube::default();
+        for a in 0..6 {
+            for b in 0..6 {
+                if a == b {
+                    continue;
+                }
+                for (da, db) in [(1, -1), (-1, 1)] {
+                    let moves = rotate_two_centers(a, da, b, db);
+                    let is_adj = !is_opposite_face(a, b);
+                    if is_adj {
+                        assert_eq!(moves.len(), 14, "adjacent ({a},{b}) should be 14 moves");
+                    } else {
+                        assert!(moves.len() <= 28, "opposite ({a},{b}) len={}", moves.len());
+                    }
+                    assert_eq!(apply(&solved, &moves), solved);
+                    let centers = apply_moves_to_centers([0; 6], &moves);
+                    let mut expected = [0i32; 6];
+                    expected[a] = da.rem_euclid(4);
+                    expected[b] = db.rem_euclid(4);
+                    assert_eq!(centers, expected, "centers mismatch for ({a},{b})");
+                }
+            }
+        }
     }
 }

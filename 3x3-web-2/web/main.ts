@@ -37,11 +37,14 @@ import { AppStateMachine } from "./app-state";
 import { setupArrowLegend, updateArrowLegend } from "./arrow-legend";
 import { createCompareController } from "./compare-controller";
 import { createPresetsController } from "./presets-controller";
+import { PermutationGraph } from "./permutation-graph";
+import { NetAnimator } from "./net-animator";
 
 declare global {
   interface Window {
     cube_store?: CubeStore;
     cube_scene?: CubeScene;
+    cube_graph?: PermutationGraph;
     cube_studio?: typeof cubeStudio;
     sound?: typeof sound;
   }
@@ -72,7 +75,15 @@ let playing = false,
   motion = 0,
   inMotion = false,
   playbackRun = 0;
+type StageViewMode = "both" | "3d" | "graph";
+type SubViewType = "graph" | "net";
+let stageViewMode: StageViewMode = "both";
+let subViewType: SubViewType = "graph";
+let lastLiveNetKey = "";
 let scene: CubeScene | undefined;
+let graph: PermutationGraph | undefined;
+const liveNetAnimator = new NetAnimator($("live-net"));
+const fallbackNetAnimator = new NetAnimator($("fallback-net"));
 let solver: SolverClient | undefined,
   interval = 0;
 let restoring = true;
@@ -270,6 +281,9 @@ function stop() {
   playbackRun++;
   motion++;
   scene?.finish();
+  graph?.finish();
+  liveNetAnimator.finish();
+  fallbackNetAnimator.finish();
   inMotion = false;
   if (wasPlaying) {
     persist();
@@ -298,6 +312,8 @@ function persist() {
         reducedMotion: reduced.checked,
         speed: $<HTMLSelectElement>("speed").value,
         solverAlgorithm: solverAlgo.value,
+        stageViewMode,
+        subViewType,
       }),
     );
   } catch {
@@ -373,7 +389,11 @@ const presetsController = createPresetsController({
 let lastSolveLabel: string | undefined = undefined;
 let lastPlayIcon: string | undefined = undefined;
 
-function renderFallbackNet(state: string, is2x2: boolean) {
+function renderFallbackNet(
+  state: string,
+  is2x2: boolean,
+  arrowInfo?: CellArrowInfo,
+) {
   net(
     $("fallback-net"),
     state,
@@ -381,6 +401,31 @@ function renderFallbackNet(state: string, is2x2: boolean) {
     undefined,
     -1,
     is2x2 ? undefined : store.getCenterTurns(),
+    undefined,
+    is2x2
+      ? undefined
+      : (arrowInfo ?? getCellArrowInfo(state, store.getCenterRotations())),
+  );
+}
+function renderLiveNet(
+  state: string,
+  is2x2: boolean,
+  arrowInfo?: CellArrowInfo,
+) {
+  const key = `${state}|${is2x2 ? "2" : store.getCenterTurns().join(",")}`;
+  if (key === lastLiveNetKey) return;
+  lastLiveNetKey = key;
+  net(
+    $("live-net"),
+    state,
+    false,
+    undefined,
+    -1,
+    is2x2 ? undefined : store.getCenterTurns(),
+    undefined,
+    is2x2
+      ? undefined
+      : (arrowInfo ?? getCellArrowInfo(state, store.getCenterRotations())),
   );
 }
 
@@ -417,8 +462,15 @@ function refresh() {
     if (!inMotion) scene.show(state, next, arrowInfo);
     scene.updateAriaLabel(statusText);
   }
+  if (graph) {
+    if (!inMotion) graph.show(state);
+    graph.updateAriaLabel(statusText);
+  }
   if (!inMotion && !$("fallback").hidden) {
-    renderFallbackNet(state, is2x2);
+    renderFallbackNet(state, is2x2, arrowInfo);
+  }
+  if (!inMotion && subViewType === "net" && stageViewMode !== "3d") {
+    renderLiveNet(state, is2x2, arrowInfo);
   }
   $("cube-status").textContent = statusText;
   $("scene").dataset.state = state;
@@ -621,6 +673,7 @@ store.subscribe((_s, { type }) => {
     compareController.clearComparison();
     updateCubeTypeUI(store.getCubeType());
     scene?.setCubeType(store.getCubeType());
+    graph?.setCubeType(store.getCubeType());
     persist();
   } else if (
     type === "replace" ||
@@ -631,6 +684,7 @@ store.subscribe((_s, { type }) => {
     compareController.clearComparison();
     updateCubeTypeUI(store.getCubeType());
     scene?.setCubeType(store.getCubeType());
+    graph?.setCubeType(store.getCubeType());
     persist();
   }
   refresh();
@@ -664,7 +718,64 @@ function initScene(forceError = false) {
     fallback();
   }
 }
+function initGraph() {
+  graph?.dispose();
+  graph = new PermutationGraph($("graph"), store.getCubeType());
+  if (isTestOrDev) {
+    window.cube_graph = graph;
+  }
+}
 initScene();
+initGraph();
+function hasVisualAnimator(): boolean {
+  return Boolean(
+    scene ||
+    graph ||
+    (subViewType === "net" && stageViewMode !== "3d") ||
+    (!$("fallback").hidden && stageViewMode !== "graph"),
+  );
+}
+function enqueueNetAnimations(
+  turns: Promise<void>[],
+  move: string,
+  prevState: string,
+  nextState: string,
+  nextCenters: number[],
+  speed: number,
+  prevArrowInfo?: CellArrowInfo,
+) {
+  const cubeType = store.getCubeType();
+  const is2x2 = cubeType === "2x2";
+  const nextArrowInfo = is2x2
+    ? undefined
+    : getCellArrowInfo(nextState, nextCenters);
+  if (subViewType === "net" && stageViewMode !== "3d") {
+    turns.push(
+      liveNetAnimator.animateTurn({
+        cubeType,
+        move,
+        fromState: prevState,
+        duration: speed,
+        fromArrowInfo: prevArrowInfo,
+        toArrowInfo: nextArrowInfo,
+        onFinish: () => renderLiveNet(nextState, is2x2, nextArrowInfo),
+      }),
+    );
+  }
+  if (!$("fallback").hidden && stageViewMode !== "graph") {
+    turns.push(
+      fallbackNetAnimator.animateTurn({
+        cubeType,
+        move,
+        fromState: prevState,
+        duration: speed,
+        fromArrowInfo: prevArrowInfo,
+        toArrowInfo: nextArrowInfo,
+        onFinish: () => renderFallbackNet(nextState, is2x2, nextArrowInfo),
+      }),
+    );
+  }
+}
 async function seek(target: number, animate = true) {
   const solution = store.getSolution();
   if (!solution) return;
@@ -673,6 +784,11 @@ async function seek(target: number, animate = true) {
   const data = solution;
   const token = ++motion;
   scene?.finish();
+  graph?.finish();
+  liveNetAnimator.finish();
+  fallbackNetAnimator.finish();
+  const prevState = store.getState();
+  const prevArrowInfo = lastArrowInfo;
   const nextState = data.states[target];
   const move =
     target === old + 1
@@ -685,16 +801,29 @@ async function seek(target: number, animate = true) {
       ? data.moves.slice(old, target)
       : data.moves.slice(target, old).reverse().map(inverse);
   const nextCenters = rotateCenters(store.getCenterRotations(), traversed);
-  inMotion = !!(animate && move && scene && !reduced.checked);
+  const animatorReady = hasVisualAnimator();
+  inMotion = !!(animate && move && animatorReady && !reduced.checked);
   store.updateAfterSeek(nextState, nextCenters, target);
-  if (inMotion && move)
-    await scene!.turn(
+  if (inMotion && move) {
+    const speed = Number($<HTMLSelectElement>("speed").value);
+    const turns: Promise<void>[] = [];
+    if (scene) {
+      turns.push(scene.turn(move, nextState, speed, prevArrowInfo));
+    }
+    if (graph) {
+      turns.push(graph.animateTurn(move, prevState, nextState, speed));
+    }
+    enqueueNetAnimations(
+      turns,
       move,
+      prevState,
       nextState,
-      Number($<HTMLSelectElement>("speed").value),
-      lastArrowInfo,
+      nextCenters,
+      speed,
+      prevArrowInfo,
     );
-  else if (animate && move && !scene && !reduced.checked)
+    await Promise.all(turns);
+  } else if (animate && move && !animatorReady && !reduced.checked)
     await new Promise((resolve) =>
       setTimeout(resolve, Number($<HTMLSelectElement>("speed").value)),
     );
@@ -763,12 +892,14 @@ async function applyAlgorithm(algorithm: string, animate = true) {
     stop();
     cancelSearch();
     message();
+    const prevState = store.getState();
+    const prevArrowInfo = lastArrowInfo;
     const nextCenters = rotateCenters(store.getCenterRotations(), result.moves);
     const token = ++motion;
     inMotion = !!(
       animate &&
       result.moves.length === 1 &&
-      scene &&
+      hasVisualAnimator() &&
       !reduced.checked
     );
     appState.runCubeMutation(() => {
@@ -776,12 +907,29 @@ async function applyAlgorithm(algorithm: string, animate = true) {
     });
     sound.playMove();
     if (inMotion) {
-      await scene!.turn(
+      const speed = Number($<HTMLSelectElement>("speed").value);
+      const nextState = store.getState();
+      const turns: Promise<void>[] = [];
+      if (scene) {
+        turns.push(
+          scene.turn(result.moves[0], nextState, speed, prevArrowInfo),
+        );
+      }
+      if (graph) {
+        turns.push(
+          graph.animateTurn(result.moves[0], prevState, nextState, speed),
+        );
+      }
+      enqueueNetAnimations(
+        turns,
         result.moves[0],
-        store.getState(),
-        Number($<HTMLSelectElement>("speed").value),
-        lastArrowInfo,
+        prevState,
+        nextState,
+        nextCenters,
+        speed,
+        prevArrowInfo,
       );
+      await Promise.all(turns);
     }
     if (token === motion) {
       inMotion = false;
@@ -1102,6 +1250,66 @@ $("view-reset").onclick = () => {
   scene?.resetView();
   updateActivePreset("iso");
 };
+const stageViewModes: readonly StageViewMode[] = ["both", "3d", "graph"];
+function setStageViewMode(mode: StageViewMode, shouldPersist = true) {
+  liveNetAnimator.finish();
+  fallbackNetAnimator.finish();
+  stageViewMode = mode;
+  $("stage-views").dataset.viewMode = mode;
+  stageViewModes.forEach((m) => {
+    const btn = $(`stage-mode-${m}`);
+    const active = m === mode;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-pressed", String(active));
+  });
+  const hide3dControls = mode === "graph" || !scene;
+  $("view-reset").hidden = hide3dControls;
+  const viewPresetsEl = document.querySelector<HTMLElement>(".view-presets");
+  if (viewPresetsEl) {
+    viewPresetsEl.hidden = hide3dControls;
+  }
+  document.querySelector<HTMLElement>(".gesture")!.hidden = hide3dControls;
+  scene?.resize();
+  graph?.fit();
+  if (mode !== "3d" && subViewType === "net") {
+    renderLiveNet(store.getState(), store.getCubeType() === "2x2");
+  }
+  if (shouldPersist) {
+    persist();
+  }
+}
+stageViewModes.forEach((mode) => {
+  $(`stage-mode-${mode}`).onclick = () => setStageViewMode(mode);
+});
+const subViewTypes: readonly SubViewType[] = ["graph", "net"];
+function setSubViewType(type: SubViewType, shouldPersist = true) {
+  liveNetAnimator.finish();
+  fallbackNetAnimator.finish();
+  subViewType = type;
+  $("graph-pane").dataset.subview = type;
+  $("graph").hidden = type !== "graph";
+  $("live-net-wrap").hidden = type !== "net";
+  subViewTypes.forEach((t) => {
+    const btn = $(`subview-${t}`);
+    const active = t === type;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-pressed", String(active));
+  });
+  const modeGraphBtn = $("stage-mode-graph");
+  modeGraphBtn.textContent = type === "net" ? "展開図" : "グラフ";
+  modeGraphBtn.title = type === "net" ? "展開図のみ表示" : "置換グラフのみ表示";
+  if (type === "graph") {
+    graph?.fit();
+  } else {
+    renderLiveNet(store.getState(), store.getCubeType() === "2x2");
+  }
+  if (shouldPersist) {
+    persist();
+  }
+}
+subViewTypes.forEach((type) => {
+  $(`subview-${type}`).onclick = () => setSubViewType(type);
+});
 $("first").onclick = () => {
   stop();
   void seek(0, false);
@@ -1292,11 +1500,28 @@ setupKeyboardShortcuts({
 });
 setupArrowLegend();
 refresh();
+let compiledWasmModule: WebAssembly.Module | undefined;
+async function getCompiledWasmModule(): Promise<
+  WebAssembly.Module | undefined
+> {
+  if (compiledWasmModule) return compiledWasmModule;
+  if (typeof WebAssembly.compileStreaming !== "function") return undefined;
+  try {
+    const response = await fetch(wasmUrl);
+    if (!response.ok) return undefined;
+    compiledWasmModule = await WebAssembly.compileStreaming(response);
+    return compiledWasmModule;
+  } catch {
+    return undefined;
+  }
+}
+
 async function start(forceError = false) {
   try {
     if (forceError) throw new Error("forced start error");
+    const wasmModule = await getCompiledWasmModule();
     if (!mainReady) {
-      await init({ module_or_path: wasmUrl });
+      await init({ module_or_path: wasmModule ?? wasmUrl });
       if (isTestOrDev) {
         window.cube_studio = cubeStudio;
       }
@@ -1319,7 +1544,19 @@ async function start(forceError = false) {
             : "3x3";
         store.setCubeType(restoredType);
         scene?.setCubeType(restoredType);
+        graph?.setCubeType(restoredType);
         updateCubeTypeUI(restoredType);
+
+        if (
+          data.stageViewMode === "both" ||
+          data.stageViewMode === "3d" ||
+          data.stageViewMode === "graph"
+        ) {
+          setStageViewMode(data.stageViewMode, false);
+        }
+        if (data.subViewType === "graph" || data.subViewType === "net") {
+          setSubViewType(data.subViewType, false);
+        }
 
         if (
           data.solverAlgorithm &&
@@ -1355,6 +1592,7 @@ async function start(forceError = false) {
     if (targetType) {
       store.setCubeType(targetType);
       scene?.setCubeType(targetType);
+      graph?.setCubeType(targetType);
       updateCubeTypeUI(targetType);
       paramsApplied = true;
     }
@@ -1370,6 +1608,7 @@ async function start(forceError = false) {
         const restoredType: CubeType = is2x2 ? "2x2" : "3x3";
         store.setCubeType(restoredType);
         scene?.setCubeType(restoredType);
+        graph?.setCubeType(restoredType);
         const restoredCenters = is2x2
           ? [0, 0, 0, 0, 0, 0]
           : parsedParams.centers
@@ -1459,7 +1698,7 @@ async function start(forceError = false) {
         }
       }
       queueMicrotask(refresh);
-    });
+    }, wasmModule);
     refresh();
   } catch {
     message(
@@ -1500,6 +1739,13 @@ if (
     start,
     appState,
     getScene: () => scene,
+    getGraph: () => graph,
+    setGraph: (val: any) => {
+      graph = val;
+    },
+    setStageViewMode,
+    setSubViewType,
+    getLiveNetAnimator: () => liveNetAnimator,
     setEngineError: (val: boolean) => {
       engineError = val;
     },

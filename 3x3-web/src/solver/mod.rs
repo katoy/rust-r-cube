@@ -150,22 +150,22 @@ pub fn solve(start_cube: &Cube, max_depth: usize, ignore_orientation: bool) -> S
 }
 
 /// プログレス報告を抽象化するヘルパー
-struct ProgressReporter {
+#[doc(hidden)]
+pub struct ProgressReporter {
     tx: Option<std::sync::Mutex<std::sync::mpsc::Sender<f32>>>,
 }
 
 impl ProgressReporter {
-    fn new(tx: Option<std::sync::mpsc::Sender<f32>>) -> Self {
+    #[doc(hidden)]
+    pub fn new(tx: Option<std::sync::mpsc::Sender<f32>>) -> Self {
         Self {
             tx: tx.map(std::sync::Mutex::new),
         }
     }
 
     fn report(&self, progress: f32) {
-        if let Some(ref tx_mutex) = self.tx {
-            if let Ok(tx) = tx_mutex.lock() {
-                let _ = tx.send(progress);
-            }
+        if let Some(Ok(tx)) = self.tx.as_ref().map(|m| m.lock()) {
+            let _ = tx.send(progress);
         }
     }
 }
@@ -217,10 +217,21 @@ pub fn try_solve_with_rotation(
         check_cube.apply_move(m);
     }
 
+    finalize_try_solve(moves, &check_cube, max_depth, ignore_orientation, search)
+}
+
+#[doc(hidden)]
+pub fn finalize_try_solve(
+    moves: Vec<Move>,
+    check_cube: &Cube,
+    max_depth: usize,
+    ignore_orientation: bool,
+    search: &mut Search,
+) -> Option<TrySolveResult> {
     // 完全に解けている場合 (方位も含めて)
-    if is_fully_solved(&check_cube) && moves.len() <= max_depth {
+    if is_fully_solved(check_cube) && moves.len() <= max_depth {
         return Some(TrySolveResult::Perfect(Solution {
-            moves: moves.clone(),
+            moves,
             found: true,
             message: "方位も含めて完全に解決しました。".to_string(),
         }));
@@ -229,22 +240,24 @@ pub fn try_solve_with_rotation(
     // 向きを無視する場合に限り、色が揃っていれば即座に返す
     if ignore_orientation && check_cube.is_solved() && moves.len() <= max_depth {
         return Some(TrySolveResult::Perfect(Solution {
-            moves: moves.clone(),
+            moves,
             found: true,
             message: "色の揃った解（向きは無視）を見つけました。".to_string(),
         }));
     }
 
-    debug_assert!(check_cube.is_solved());
+    if !check_cube.is_solved() {
+        return None;
+    }
 
-    if !is_orientation_solvable(&check_cube) {
-        let oris = get_orientations_vec(&check_cube);
+    if !is_orientation_solvable(check_cube) {
+        let oris = get_orientations_vec(check_cube);
         let sum: u32 = oris.iter().map(|&o| o as u32).sum();
         if std::env::var("SOLVER_DEBUG").is_ok() {
             println!("DEBUG: try_solve_with_rotation: Odd parity detected (sum={}). Physically impossible.", sum);
         }
         return Some(TrySolveResult::ColorOnly(Solution {
-            moves: moves.clone(),
+            moves,
             found: false,
             message: format!(
                 "方位パリティが異常(sum={})なため、解決できません。物理的に不可能な状態です。",
@@ -256,17 +269,28 @@ pub fn try_solve_with_rotation(
     if std::env::var("SOLVER_DEBUG").is_ok() {
         println!(
             "DEBUG: try_solve_with_rotation: color solved. oris={:?}",
-            get_orientations_vec(&check_cube)
+            get_orientations_vec(check_cube)
         );
     }
-    let fixes = apply_supercube_fixes(&check_cube, search);
+    let fixes = apply_supercube_fixes(check_cube, search);
     if std::env::var("SOLVER_DEBUG").is_ok() {
         println!(
             "DEBUG: try_solve_with_rotation: apply_supercube_fixes returned {} moves.",
             fixes.len()
         );
     }
-    let mut final_moves = moves.clone();
+    finalize_with_fixes(moves, check_cube, fixes, max_depth, ignore_orientation)
+}
+
+#[doc(hidden)]
+pub fn finalize_with_fixes(
+    moves: Vec<Move>,
+    check_cube: &Cube,
+    fixes: Vec<Move>,
+    max_depth: usize,
+    ignore_orientation: bool,
+) -> Option<TrySolveResult> {
+    let mut final_moves = moves;
     final_moves.extend(fixes.clone());
 
     let mut final_cube = check_cube.clone();
@@ -282,8 +306,9 @@ pub fn try_solve_with_rotation(
         );
     }
 
-    let is_solved = is_fully_solved(&final_cube);
-    debug_assert!(is_solved);
+    if !is_fully_solved(&final_cube) {
+        return None;
+    }
 
     if final_moves.len() <= max_depth {
         Some(TrySolveResult::Perfect(Solution {
@@ -392,7 +417,8 @@ fn attempt_direct_solve(
     first_color_only
 }
 
-fn attempt_search(
+#[doc(hidden)]
+pub fn attempt_search(
     start_cube: &Cube,
     max_depth: usize,
     ignore_orientation: bool,
@@ -531,7 +557,14 @@ fn fail_solution(start_cube: &Cube, progress: &ProgressReporter) -> Solution {
     let mut msg = "解が見つかりませんでした。".to_string();
     let oris = get_orientations_vec(start_cube);
     let total_ori: u32 = oris.iter().map(|&o| o as u32).sum();
-    if !total_ori.is_multiple_of(2) {
+    let cp_parity = RawCube::from_cube(start_cube).ok().map(|rc| {
+        let p = rc.cp.map(|c| c as u8);
+        (0..8)
+            .map(|i| (i + 1..8).filter(|&j| p[i] > p[j]).count())
+            .sum::<usize>()
+            % 2
+    });
+    if cp_parity.is_some_and(|cp| (total_ori % 2) as usize != cp) {
         msg += &format!(
             "方位パリティが異常(sum={})なため、現在の色配置のままでは解決不可能です。",
             total_ori

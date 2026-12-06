@@ -533,4 +533,54 @@ test.describe("Web Modules Unit Tests", () => {
     expect(viewResults.spanStickers).toBe(54);
     expect(viewResults.errorStickers).toBe(2);
   });
+
+  test("solution-verifier.ts & SolverClient - reject tampered worker solutions", async ({
+    browser,
+  }) => {
+    const context = await browser.newContext({ serviceWorkers: "block" });
+    const page = await context.newPage();
+    try {
+      const SOLVED = "UUUUUUUUURRRRRRRRRFFFFFFFFFDDDDDDDDDLLLLLLLLLBBBBBBBBB";
+      await page.route("**/web/solver.worker.ts*", (route) =>
+        route.fulfill({
+          contentType: "application/javascript",
+          body: `
+            postMessage({ kind: "ready", elapsed: 1 });
+            onmessage = ({ data }) => {
+              if (data.kind === "solve") {
+                // 意図的に不整合な偽解法を返す
+                postMessage({
+                  kind: "result",
+                  id: data.id,
+                  revision: data.revision,
+                  result: {
+                    state: "${SOLVED}",
+                    moves: ["R"],
+                    states: [data.state, "${SOLVED}"],
+                    elapsed_ms: 1,
+                    nodes: 1,
+                  },
+                });
+              }
+            };
+          `,
+        }),
+      );
+
+      await page.goto("/");
+      await expect(page.locator("#engine-status")).toContainText("READY");
+
+      await page.locator('[data-move="U"]').click();
+      await page.locator("#solve").click();
+
+      // 不正解法が SolverClient で確実に拒否され、エラーメッセージが表示され、解法パネルは空のまま維持されること
+      await expect(page.locator("#message")).toContainText("解法の検証に失敗");
+      await expect(page.locator("#solver-note")).toContainText(
+        "探索できませんでした",
+      );
+      await expect(page.locator("#solution-empty")).toBeVisible();
+    } finally {
+      await context.close();
+    }
+  });
 });

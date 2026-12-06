@@ -2033,7 +2033,6 @@ dependencies = [
  "glam",
  "js-sys",
  "rand",
- "rayon",
  "rfd",
  "rustc-hash",
  "thiserror 2.0.17",

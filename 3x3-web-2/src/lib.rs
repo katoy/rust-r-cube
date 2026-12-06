@@ -1,5 +1,6 @@
 pub mod c2x2;
 pub mod c3x3;
+pub mod verifier;
 
 pub use c3x3::cfop;
 pub use c3x3::coord;
@@ -50,7 +51,7 @@ fn result(
         current_cube = cube::apply(&current_cube, &[*m]);
         states.push(cube::facelets(&current_cube));
     }
-    let final_state = states.last().cloned().unwrap_or_else(|| state.to_owned());
+    let final_state = states.last().expect("states has initial state").clone();
     ResultData {
         state: final_state,
         moves: moves.iter().map(|m| cube::notation(*m)).collect(),
@@ -117,7 +118,8 @@ fn apply_center_orientation_fix(
     mut phase_infos: Vec<PhaseInfo>,
     initial_centers: Option<[i32; 6]>,
     already_oriented: bool,
-) -> Result<(Vec<usize>, Vec<PhaseInfo>), String> {
+) -> Result<(Vec<usize>, Vec<PhaseInfo>, bool), String> {
+    let mut canceled = false;
     if !already_oriented {
         if let Some(initial) = initial_centers {
             let centers = supercube::apply_moves_to_centers(initial, &moves);
@@ -134,10 +136,106 @@ fn apply_center_orientation_fix(
                     supercube::cancel_redundant_moves_with_phases(moves, phase_infos);
                 moves = opt_moves;
                 phase_infos = opt_phases;
+                canceled = true;
             }
         }
     }
-    Ok((moves, phase_infos))
+    Ok((moves, phase_infos, canceled))
+}
+
+fn push_kociemba_phases(
+    phase_infos: &mut Vec<PhaseInfo>,
+    p1: usize,
+    total_len: usize,
+    from_inverse: bool,
+) {
+    if p1 > 0 && p1 < total_len {
+        phase_infos.push(PhaseInfo {
+            name: "Kociemba Phase 1 (G1縮約)".to_string(),
+            start: 0,
+            end: p1,
+        });
+        phase_infos.push(PhaseInfo {
+            name: "Kociemba Phase 2 (群解決)".to_string(),
+            start: p1,
+            end: total_len,
+        });
+    } else if total_len > 0 {
+        phase_infos.push(PhaseInfo {
+            // 逆状態から得た解は Phase 1 / 2 の区切りが無意味なため 1 区間として表示する
+            name: if from_inverse {
+                "Kociemba 2段階探索 (逆方向)"
+            } else {
+                "Kociemba 直接解決"
+            }
+            .to_string(),
+            start: 0,
+            end: total_len,
+        });
+    }
+}
+
+fn solve_kociemba_with_centers(
+    cube: &coord::RawCube,
+    centers: [i32; 6],
+    color_budget: u32,
+    oriented_budget: u32,
+    total_nodes: &mut u64,
+    phase_infos: &mut Vec<PhaseInfo>,
+) -> Result<Option<Vec<usize>>, String> {
+    let mut search_color = search::Search::new(color_budget);
+    let color_moves = search_color.solve(cube);
+    *total_nodes += search_color.nodes;
+
+    let (seq_len, seq_moves, seq_phases, fixes_empty) = if let Some(ref cm) = color_moves {
+        let c_sim = supercube::apply_moves_to_centers(centers, cm);
+        let fixes = supercube::solve_center_orientations(c_sim)?;
+        let fixes_empty = fixes.is_empty();
+        let p1 = search_color.best_phase1_len;
+        let cm_len = cm.len();
+        let mut s_phases = Vec::new();
+        push_kociemba_phases(&mut s_phases, p1, cm_len, search_color.best_from_inverse);
+        let mut all_m = cm.clone();
+        if !fixes_empty {
+            all_m.extend(fixes);
+            s_phases.push(PhaseInfo {
+                name: "センター向き解決".to_string(),
+                start: cm_len,
+                end: all_m.len(),
+            });
+        }
+        let (opt_moves, opt_phases) =
+            supercube::cancel_redundant_moves_with_phases(all_m, s_phases);
+        (opt_moves.len(), opt_moves, opt_phases, fixes_empty)
+    } else {
+        (usize::MAX, Vec::new(), Vec::new(), false)
+    };
+
+    if fixes_empty && !seq_moves.is_empty() {
+        *phase_infos = seq_phases;
+        return Ok(Some(seq_moves));
+    }
+
+    let mut search_oriented = search::Search::new(oriented_budget).with_target_centers(centers);
+    if seq_len < usize::MAX {
+        search_oriented.set_max_total(seq_len);
+    }
+    let res = search_oriented.solve(cube);
+    *total_nodes += search_oriented.nodes;
+
+    if let Some(m) = res {
+        phase_infos.push(PhaseInfo {
+            name: "同時最適化 (色＆センター)".to_string(),
+            start: 0,
+            end: m.len(),
+        });
+        Ok(Some(m))
+    } else if !seq_moves.is_empty() {
+        *phase_infos = seq_phases;
+        Ok(Some(seq_moves))
+    } else {
+        Ok(None)
+    }
 }
 
 pub fn solve_state_with_algorithm(
@@ -169,7 +267,7 @@ pub fn solve_state_with_algorithm(
         cube == coord::RawCube::default()
     };
     if is_already_solved {
-        return Ok(result(
+        let res = result(
             &cube,
             state,
             &[],
@@ -182,7 +280,9 @@ pub fn solve_state_with_algorithm(
                 _ => "kociemba",
             },
             Vec::new(),
-        ));
+        );
+        verifier::verify_result_data(state, include_orientation, initial_centers, &res)?;
+        return Ok(res);
     }
     if budget_ms == 0 {
         return Err("探索時間の上限に達しました。".into());
@@ -249,111 +349,32 @@ pub fn solve_state_with_algorithm(
             });
             sol.moves
         }
-        "kociemba" => {
+        _ => {
             // Kociemba (Two-Phase)
             let moves_opt = if let (true, Some(centers)) = (include_orientation, initial_centers) {
-                // 1. ピースがすでに完成している場合、探索せず即座に supercube 補正へ
                 if cube == coord::RawCube::default() {
                     let center_fixes = supercube::solve_center_orientations(centers)?;
-                    if !center_fixes.is_empty() {
-                        phase_infos.push(PhaseInfo {
-                            name: "センター向き解決".to_string(),
-                            start: 0,
-                            end: center_fixes.len(),
-                        });
-                    }
+                    phase_infos.push(PhaseInfo {
+                        name: "センター向き解決".to_string(),
+                        start: 0,
+                        end: center_fixes.len(),
+                    });
                     Some(center_fixes)
                 } else {
-                    // 2. まず色のみの解を探索し、相殺済み逐次解の手数を上限として取得
                     let elapsed_ms = start.elapsed().as_millis() as u32;
                     let remaining_budget = budget_ms.saturating_sub(elapsed_ms);
-                    if remaining_budget == 0 {
-                        return Err("探索時間の上限に達しました。".into());
-                    }
                     let color_budget =
                         (remaining_budget / 2).clamp(100.min(remaining_budget), 2000);
-                    let mut search_color = search::Search::new(color_budget);
-                    let color_moves = search_color.solve(&cube);
-                    total_nodes += search_color.nodes;
-
-                    let (seq_len, seq_moves, seq_phases, fixes_empty) =
-                        if let Some(ref cm) = color_moves {
-                            let c_sim = supercube::apply_moves_to_centers(centers, cm);
-                            let fixes = supercube::solve_center_orientations(c_sim)?;
-                            let fixes_empty = fixes.is_empty();
-                            let p1 = search_color.best_phase1_len;
-                            let cm_len = cm.len();
-                            let mut s_phases = Vec::new();
-                            if p1 > 0 && p1 < cm_len {
-                                s_phases.push(PhaseInfo {
-                                    name: "Kociemba Phase 1 (G1縮約)".to_string(),
-                                    start: 0,
-                                    end: p1,
-                                });
-                                s_phases.push(PhaseInfo {
-                                    name: "Kociemba Phase 2 (群解決)".to_string(),
-                                    start: p1,
-                                    end: cm_len,
-                                });
-                            } else if cm_len > 0 {
-                                s_phases.push(PhaseInfo {
-                                    // 逆状態から得た解は Phase 1 / 2 の区切りが無意味なため 1 区間として表示する
-                                    name: if search_color.best_from_inverse {
-                                        "Kociemba 2段階探索 (逆方向)"
-                                    } else {
-                                        "Kociemba 直接解決"
-                                    }
-                                    .to_string(),
-                                    start: 0,
-                                    end: cm_len,
-                                });
-                            }
-                            let mut all_m = cm.clone();
-                            if !fixes_empty {
-                                all_m.extend(fixes);
-                                s_phases.push(PhaseInfo {
-                                    name: "センター向き解決".to_string(),
-                                    start: cm_len,
-                                    end: all_m.len(),
-                                });
-                            }
-                            let (opt_moves, opt_phases) =
-                                supercube::cancel_redundant_moves_with_phases(all_m, s_phases);
-                            (opt_moves.len(), opt_moves, opt_phases, fixes_empty)
-                        } else {
-                            (usize::MAX, Vec::new(), Vec::new(), false)
-                        };
-
-                    if fixes_empty && !seq_moves.is_empty() {
-                        phase_infos = seq_phases;
-                        Some(seq_moves)
-                    } else {
-                        // 3. 同時最適化は、相殺済み逐次解と同等以下の手数を探索
-                        let elapsed_ms = start.elapsed().as_millis() as u32;
-                        let oriented_budget = budget_ms.saturating_sub(elapsed_ms);
-                        let mut search_oriented =
-                            search::Search::new(oriented_budget).with_target_centers(centers);
-                        if seq_len < usize::MAX {
-                            search_oriented.set_max_total(seq_len);
-                        }
-                        let res = search_oriented.solve(&cube);
-                        total_nodes += search_oriented.nodes;
-
-                        if let Some(m) = res {
-                            phase_infos.push(PhaseInfo {
-                                name: "同時最適化 (色＆センター)".to_string(),
-                                start: 0,
-                                end: m.len(),
-                            });
-                            Some(m)
-                        } else if !seq_moves.is_empty() {
-                            // 逐次解を採用
-                            phase_infos = seq_phases;
-                            Some(seq_moves)
-                        } else {
-                            None
-                        }
-                    }
+                    let elapsed_after_color = start.elapsed().as_millis() as u32;
+                    let oriented_budget = budget_ms.saturating_sub(elapsed_after_color);
+                    solve_kociemba_with_centers(
+                        &cube,
+                        centers,
+                        color_budget,
+                        oriented_budget,
+                        &mut total_nodes,
+                        &mut phase_infos,
+                    )?
                 }
             } else {
                 None
@@ -377,55 +398,34 @@ pub fn solve_state_with_algorithm(
                 })?;
                 let p1 = search.best_phase1_len;
                 total_nodes += search.nodes;
-                let total_len = m.len();
-                if p1 > 0 && p1 < total_len {
-                    phase_infos.push(PhaseInfo {
-                        name: "Kociemba Phase 1 (G1縮約)".to_string(),
-                        start: 0,
-                        end: p1,
-                    });
-                    phase_infos.push(PhaseInfo {
-                        name: "Kociemba Phase 2 (群解決)".to_string(),
-                        start: p1,
-                        end: total_len,
-                    });
-                } else if total_len > 0 {
-                    phase_infos.push(PhaseInfo {
-                        // 逆状態から得た解は Phase 1 / 2 の区切りが無意味なため 1 区間として表示する
-                        name: if search.best_from_inverse {
-                            "Kociemba 2段階探索 (逆方向)"
-                        } else {
-                            "Kociemba 直接解決"
-                        }
-                        .to_string(),
-                        start: 0,
-                        end: total_len,
-                    });
-                }
+                push_kociemba_phases(&mut phase_infos, p1, m.len(), search.best_from_inverse);
                 m
             }
         }
-        _ => unreachable!(),
     };
 
+    let mut already_canceled = false;
     if include_orientation {
-        let (opt_moves, opt_phases) =
+        let (opt_moves, opt_phases, canceled) =
             apply_center_orientation_fix(moves, phase_infos, initial_centers, moves_opt_flag)?;
         moves = opt_moves;
         phase_infos = opt_phases;
+        already_canceled = canceled;
     }
 
-    if normalized_algorithm == "thistlethwaite" || normalized_algorithm == "cfop" {
+    if !already_canceled
+        && (normalized_algorithm == "thistlethwaite" || normalized_algorithm == "cfop")
+    {
         let (opt_moves, opt_phases) =
             supercube::cancel_redundant_moves_with_phases(moves, phase_infos);
         moves = opt_moves;
         phase_infos = opt_phases;
     }
 
-    // 解法適用後の完成状態を無条件に検証（原則 ①）
+    // 解法適用後の完成状態を無条件に検証（原則 ① ＋ 独立ステッカー検算）
     verify_solution(&cube, &moves, include_orientation, initial_centers)?;
 
-    Ok(result(
+    let res = result(
         &cube,
         state,
         &moves,
@@ -433,7 +433,9 @@ pub fn solve_state_with_algorithm(
         total_nodes,
         normalized_algorithm,
         phase_infos,
-    ))
+    );
+    verifier::verify_result_data(state, include_orientation, initial_centers, &res)?;
+    Ok(res)
 }
 
 #[inline]
@@ -678,8 +680,7 @@ pub fn get_orientations(state: &str) -> Result<String, JsValue> {
             "corners": corner_orientations,
             "edges": empty_edges,
         });
-        return serde_json::to_string(&result)
-            .map_err(|e| to_js_error(format!("JSONのシリアライズに失敗しました: {}", e)));
+        return serde_json::to_string(&result).map_err(to_js_error);
     }
 
     let raw_cube = cube::parse_state(state).map_err(to_js_error)?;
@@ -692,8 +693,7 @@ pub fn get_orientations(state: &str) -> Result<String, JsValue> {
         "edges": edge_orientations,
     });
 
-    serde_json::to_string(&result)
-        .map_err(|e| to_js_error(format!("JSONのシリアライズに失敗しました: {}", e)))
+    serde_json::to_string(&result).map_err(to_js_error)
 }
 
 #[cfg(test)]

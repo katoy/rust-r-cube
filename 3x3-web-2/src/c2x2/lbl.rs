@@ -54,10 +54,7 @@ pub fn solve_lbl(rc: &RawCube) -> Result<(Vec<usize>, Vec<PhaseInfo>), String> {
         cancel_redundant_moves_with_phases(total_moves, phases);
 
     // 検証
-    let final_cube = cube::apply(rc, &optimized_moves);
-    if final_cube != RawCube::default() {
-        return Err("LBL法の解法検証に失敗しました。".to_string());
-    }
+    super::verify_solution(rc, &optimized_moves, true)?;
 
     Ok((optimized_moves, optimized_phases))
 }
@@ -81,28 +78,22 @@ fn solve_first_layer(cube: &RawCube) -> Result<Vec<usize>, String> {
         return Ok(Vec::new());
     }
 
-    let group_b = PruningTable::group_b();
     let mut cur = *cube;
-    let mut dist = group_b[get_group_b_idx(&cur)];
+    let mut dist = PruningTable::group_b_dist(get_group_b_idx(&cur));
     let mut moves = Vec::with_capacity(dist as usize);
     let mut last_face = 255usize;
 
     while dist > 0 {
         let mut next_step = None;
         'search: for face in 0..6 {
+            // U/D 等の可換な手を含む最短経路を塞がないよう、同一面連続のみスキップ
             if face == last_face {
-                continue;
-            }
-            if (face == 3 && last_face == 0)
-                || (face == 4 && last_face == 1)
-                || (face == 5 && last_face == 2)
-            {
                 continue;
             }
             for turn in 0..3 {
                 let m = face * 3 + turn;
                 let candidate = cur.multiply(move_cube_18(m));
-                if group_b[get_group_b_idx(&candidate)] == dist - 1 {
+                if PruningTable::group_b_dist(get_group_b_idx(&candidate)) == dist - 1 {
                     next_step = Some((m, face, candidate));
                     break 'search;
                 }
@@ -115,10 +106,6 @@ fn solve_first_layer(cube: &RawCube) -> Result<Vec<usize>, String> {
         cur = next_cube;
         last_face = face;
         dist -= 1;
-    }
-
-    if !is_first_layer_solved(&cur) {
-        return Err("完全1層の手順が見つかりませんでした。".into());
     }
 
     Ok(moves)
@@ -318,5 +305,45 @@ mod tests {
                 phases.len()
             );
         }
+    }
+
+    #[test]
+    fn test_lbl_opposite_face_commuting_moves_regression() {
+        // R' L' および F' B' など、対向面の可換手が連続必要なケースでも解決できること
+        for alg in ["R' L'", "F' B'", "U' D'", "R L' F B'"] {
+            let sc = cube::parse_moves(alg).unwrap();
+            let rc = cube::apply(&RawCube::default(), &sc);
+            let (moves, _) = solve_lbl(&rc).expect("alg should be solvable");
+            assert_eq!(cube::apply(&rc, &moves), RawCube::default(), "{alg}");
+        }
+
+        // 全 6 面を含む擬似ランダムスクランブル 200 局面で失敗しないこと
+        let mut rng = 0x1234_5678u32;
+        for _case_idx in 0..200 {
+            let mut rc = RawCube::default();
+            for _ in 0..18 {
+                rng ^= rng << 13;
+                rng ^= rng >> 17;
+                rng ^= rng << 5;
+                let m = (rng as usize) % 18;
+                rc = rc.multiply(move_cube_18(m));
+            }
+            let (moves, _) = solve_lbl(&rc).expect("6-face scramble should be solvable");
+            assert_eq!(cube::apply(&rc, &moves), RawCube::default());
+        }
+    }
+
+    #[test]
+    fn test_lbl_error_branches_on_invalid_cubes() {
+        // 1. DFR 欠損かつ別パーツ重複で solve_first_layer が行き詰まるケース
+        let mut dup_dfr = RawCube::default();
+        dup_dfr.cp[4] = Corner::UFR;
+        assert!(solve_first_layer(&dup_dfr).is_err());
+
+        // 2. 第1層は揃っているが単一コーナーひねり（パリティ不正）で OLL / PLL が失敗するケース
+        let mut twisted = RawCube::default();
+        twisted.co[0] = 1;
+        assert!(solve_oll(&twisted).is_err());
+        assert!(solve_pll(&twisted).is_err());
     }
 }

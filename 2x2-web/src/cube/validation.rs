@@ -7,10 +7,7 @@ use crate::error::{CubeError, Result};
 pub fn validate_colors(colors: &[Color; crate::cube::NUM_STICKERS]) -> Result<()> {
     let mut counts = [0usize; 7]; // Color Enum の数に合わせて7 (Grayを含む)
     for &color in colors {
-        let idx = color as usize;
-        if idx < 7 {
-            counts[idx] += 1;
-        }
+        counts[color as usize] += 1;
     }
 
     // 各色が4つずつあるかチェック
@@ -44,7 +41,7 @@ pub fn validate_colors(colors: &[Color; crate::cube::NUM_STICKERS]) -> Result<()
 ///
 /// 2x2ルービックキューブとして物理的に可能な配置かどうかをチェックします。
 /// - 各色が4つずつあるか
-/// - コーナーの位置パリティが正しいか（偶置換）
+/// - 各コーナーの配色・巡回順（カイラリティ）・重複が妥当か
 /// - コーナーの向きパリティが正しいか（向きの合計が3の倍数）
 pub fn is_valid_state(cube: &Cube) -> Result<()> {
     // まず色数のチェック
@@ -99,10 +96,22 @@ fn is_opposite(c1: Color, c2: Color) -> bool {
     )
 }
 
-/// コーナーのパリティをチェック
+/// 標準8コーナーピースの時計回り配色定義 (PrimaryFace(U/D) -> CW1 -> CW2)
+const VALID_CORNER_COLORS: [[Color; 3]; 8] = [
+    [Color::White, Color::Red, Color::Green],     // 0: UFL
+    [Color::White, Color::Blue, Color::Red],      // 1: UFR
+    [Color::White, Color::Orange, Color::Blue],   // 2: UBR
+    [Color::White, Color::Green, Color::Orange],  // 3: UBL
+    [Color::Yellow, Color::Green, Color::Red],    // 4: DFL
+    [Color::Yellow, Color::Red, Color::Blue],     // 5: DFR
+    [Color::Yellow, Color::Blue, Color::Orange],  // 6: DBR
+    [Color::Yellow, Color::Orange, Color::Green], // 7: DBL
+];
+
+/// コーナーのパリティとカイラリティ（時計回り配色順）をチェック
 pub fn check_corner_parity(cube: &Cube) -> Result<()> {
-    // 1. 各コーナーピースの色の組み合わせが妥当かチェック
-    let mut corner_pieces = Vec::new();
+    let mut seen = [false; 8];
+    let mut total_twist = 0usize;
 
     for sticker_indices in &CORNER_STICKERS {
         let colors = [
@@ -134,54 +143,33 @@ pub fn check_corner_parity(cube: &Cube) -> Result<()> {
             ));
         }
 
-        let mut sorted_colors = colors;
-        // Color は PartialOrd を実装しないため、Debug文字列でソートして一意なキーを生成する
-        sorted_colors.sort_by_key(|c| format!("{:?}", c));
-        corner_pieces.push(sorted_colors);
-    }
+        // 標準8コーナーのいずれかと時計回り巡回順（カイラリティ含む）で一致するか検証
+        let mut matched: Option<(usize, usize)> = None;
+        'piece_search: for (piece_idx, valid) in VALID_CORNER_COLORS.iter().enumerate() {
+            for ori in 0..3 {
+                if (0..3).all(|n| colors[(n + ori) % 3] == valid[n]) {
+                    matched = Some((piece_idx, ori));
+                    break 'piece_search;
+                }
+            }
+        }
 
-    // 2. 8つのコーナーが互いにユニークであるか（標準的な8個の組み合わせか）をチェック
-    let mut sorted_pieces = corner_pieces.clone();
-    sorted_pieces.sort_by_key(|p| format!("{:?}", p));
-    for i in 0..7 {
-        if sorted_pieces[i] == sorted_pieces[i + 1] {
+        let Some((piece_idx, twist)) = matched else {
+            return Err(CubeError::InvalidState(
+                "不正な色のコーナーです（鏡像または存在しない配色）。".to_string(),
+            ));
+        };
+
+        if seen[piece_idx] {
             return Err(CubeError::InvalidState(
                 "重複するコーナーピースが存在します。".to_string(),
             ));
         }
-    }
-
-    // 3. 向き（TWIST）のパリティチェック
-    // 各パーツが「正しい向きからどれだけ捻られているか」を計算
-    // 白または黄色を基準面とする
-    let mut total_twist = 0;
-    for sticker_indices in CORNER_STICKERS.iter() {
-        let colors = [
-            cube.stickers[sticker_indices[0]].color,
-            cube.stickers[sticker_indices[1]].color,
-            cube.stickers[sticker_indices[2]].color,
-        ];
-
-        // 白または黄色のステッカーを探す
-        let twist = if let Some(pos) = colors
-            .iter()
-            .position(|&c| c == Color::White || c == Color::Yellow)
-        {
-            // 上面/底面(index 0)にあれば 0
-            // 時計回りにずれていれば 1, 反時計回りなら 2
-            // コーナーによって時計回りの定義が異なるが、
-            // 2x2では隣接するコーナー間で「基準面に向かう方向」が逆転するため
-            // スロットのインデックス順 (Up/Down -> SideA -> SideB) を一貫して使えば合計は0 mod 3になる
-            pos
-        } else {
-            return Err(CubeError::InvalidState(
-                "不正な色のコーナーです".to_string(),
-            ));
-        };
+        seen[piece_idx] = true;
         total_twist += twist;
     }
 
-    if total_twist % 3 != 0 {
+    if !total_twist.is_multiple_of(3) {
         return Err(CubeError::InvalidState(
             "コーナーの向きが無効です（捻じれパリティエラー）。\n一つ以上のコーナーが物理的に回転してしまっている可能性があります。".to_string(),
         ));

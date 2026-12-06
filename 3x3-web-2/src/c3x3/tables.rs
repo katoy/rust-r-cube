@@ -76,10 +76,14 @@ impl PruningTable {
     /// 枝刈りテーブルを取得します。静的アセットがあればゼロコピーで復号し、なければ BFS で構築します。
     pub fn get() -> &'static PruningTable {
         static TABLE: OnceLock<PruningTable> = OnceLock::new();
-        TABLE.get_or_init(|| match crate::TABLE_BYTES {
-            Some(bytes) => decode_pruning(bytes),
-            None => build_pruning_table(MoveTable::get()),
-        })
+        TABLE.get_or_init(|| load_or_build_pruning_table(crate::TABLE_BYTES))
+    }
+}
+
+fn load_or_build_pruning_table(bytes: Option<&'static [u8]>) -> PruningTable {
+    match bytes {
+        Some(b) => decode_pruning(b),
+        None => build_pruning_table(MoveTable::get()),
     }
 }
 
@@ -248,7 +252,6 @@ pub(crate) fn generate_twist_slice_pruning_table(mt: &MoveTable) -> Box<[u8]> {
     let mut distance = 0;
     let mut count = 1;
     while count < total_size {
-        let mut found = false;
         for s1 in 0..2187 {
             let base = s1 * size2;
             for s2 in 0..size2 {
@@ -260,14 +263,10 @@ pub(crate) fn generate_twist_slice_pruning_table(mt: &MoveTable) -> Box<[u8]> {
                         if table[n_idx] == 255 {
                             table[n_idx] = distance + 1;
                             count += 1;
-                            found = true;
                         }
                     }
                 }
             }
-        }
-        if !found {
-            break;
         }
         distance += 1;
     }
@@ -284,7 +283,6 @@ pub(crate) fn generate_flip_slice_pruning_table(mt: &MoveTable) -> Box<[u8]> {
     let mut distance = 0;
     let mut count = 1;
     while count < total_size {
-        let mut found = false;
         for s1 in 0..2048 {
             let base = s1 * size2;
             for s2 in 0..size2 {
@@ -296,14 +294,10 @@ pub(crate) fn generate_flip_slice_pruning_table(mt: &MoveTable) -> Box<[u8]> {
                         if table[n_idx] == 255 {
                             table[n_idx] = distance + 1;
                             count += 1;
-                            found = true;
                         }
                     }
                 }
             }
-        }
-        if !found {
-            break;
         }
         distance += 1;
     }
@@ -320,7 +314,6 @@ pub(crate) fn generate_cp_slice_pruning_table(mt: &MoveTable) -> Box<[u8]> {
     let mut distance = 0;
     let mut count = 1;
     while count < total_size {
-        let mut found = false;
         for s1 in 0..40320 {
             let base = s1 * size2;
             for s2 in 0..size2 {
@@ -332,14 +325,10 @@ pub(crate) fn generate_cp_slice_pruning_table(mt: &MoveTable) -> Box<[u8]> {
                         if table[idx] == 255 {
                             table[idx] = distance + 1;
                             count += 1;
-                            found = true;
                         }
                     }
                 }
             }
-        }
-        if !found {
-            break;
         }
         distance += 1;
     }
@@ -356,7 +345,6 @@ pub(crate) fn generate_ep8_slice_pruning_table(mt: &MoveTable) -> Box<[u8]> {
     let mut distance = 0;
     let mut count = 1;
     while count < total_size {
-        let mut found = false;
         for s1 in 0..40320 {
             let base = s1 * size2;
             for s2 in 0..size2 {
@@ -368,17 +356,28 @@ pub(crate) fn generate_ep8_slice_pruning_table(mt: &MoveTable) -> Box<[u8]> {
                         if table[idx] == 255 {
                             table[idx] = distance + 1;
                             count += 1;
-                            found = true;
                         }
                     }
                 }
             }
         }
-        if !found {
-            break;
-        }
         distance += 1;
     }
     assert_eq!(count, total_size, "ep8_slice pruning BFS incomplete");
     pack_4bit(&table)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_load_or_build_and_table_verify_cache() {
+        let built = load_or_build_pruning_table(None);
+        assert_eq!(built.twist_slice.len(), TWIST_SLICE_PACKED_LEN);
+
+        let encoded: &'static [u8] = Box::leak(encode().into_boxed_slice());
+        ensure_table_verified(encoded);
+        ensure_table_verified(encoded);
+    }
 }

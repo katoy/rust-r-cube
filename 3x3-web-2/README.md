@@ -39,6 +39,10 @@ Rust で実装された各種探索エンジン（3×3×3 の Kociemba 2段階�
   - **視点プリセット**: 標準（斜め見下ろし / Iso）、正面（Front）、上面（Top）、右面（Right）をワンクリックで切り替え可能。
   - WebGL が利用できない環境では 2D 展開図モードへ自動的にフォールバック。
   - **描画パフォーマンス最適化**: `getCellArrowInfo` の事前計算 LUT 化およびアニメーション 1 手での共有（`scene.turn`）、キューブ種別 UI・操作ボタン活性状態・解法ボタン DOM のキャッシュ化、ドラッグ中の不要再計算スキップ、スクラッチ用 `Vector3`/`Matrix4` 再利用、ステッカーの不要な `castShadow` 無効化、WebGL 有効時の非表示 2D 展開図（`#fallback-net`）再構築スキップにより、回転・再生時の描画負荷と GC を最小化。
+- 🕸️ **ステッカー置換グラフ & ライブ 2D 展開図ビュー（3×3×3 ＆ 2×2×2）**:
+  - [Cube Solver Lab (cube-solver.org)](https://cube-solver.org/ja/) のグラフ表示を参考に実装した同心円状のステッカー置換グラフ（3×3×3: 9 トラック 54 ノード、2×2×2: 6 トラック 24 ノード）を搭載し、各手におけるステッカーの巡回・移動軌跡をリアルタイムに可視化。
+  - ヘッダーの表示切替（3D のみ / グラフ・展開図のみ / 両方）に加え、サブパネル内の「グラフ ↔ 展開図」切替に対応（設定は `localStorage` に永続化）。
+  - ライブ 2D 展開図およびフォールバック展開図の全セル（3×3×3 は 54 セルすべて）にリアルタイムの向き矢印を表示し、面回転・隣接スライド・遠距離 3D ジャンプ・残像トレイルを含む 2D 回転アニメーション（`NetAnimator`）を実行。
 - 🎯 **リアルタイム矢印インジケーター & 向き凡例（3×3×3）**:
   - 各セル表面に印刷された矢印の向きと色により、ピース本来の向き（オリエンテーション）をリアルタイム可視化。
   - **4色のインジケーター**: 🟢 **エメラルドグリーン (正常)** / 🔴 **ローズピンク (コーナーねじれ)** / 🔵 **エレクトリックシアン (エッジ反転)** / 🟡 **アンバーゴールド (センター回転)**。
@@ -243,6 +247,8 @@ flowchart TD
         Main["main.ts (オーケストレーター / イベント調停)"]
         View["UI / View (DOM / ARIA)"]
         Scene["3D Scene (Three.js)"]
+        PermGraph["permutation-graph.ts (置換グラフ)"]
+        NetAnim["net-animator.ts (2D 展開図アニメーション)"]
         Store["CubeStore (状態・Undo/Redo・永続化)"]
         Sound["Sound (Web Audio API)"]
         Triggers["Triggers (Phase/パターンの解析)"]
@@ -252,6 +258,8 @@ flowchart TD
 
         Main <--> View
         Main <--> Scene
+        Main --> PermGraph
+        Main --> NetAnim
         Main <--> Store
         Main --> Sound
         Main --> Triggers
@@ -519,6 +527,8 @@ npm run preview
 │   ├── app-state.ts         # アプリケーション状態遷移マシン
 │   ├── view.ts              # DOM 構築・ARIA 属性・イベント設定
 │   ├── scene.ts             # Three.js 3D レンダリング（3×3 & 2×2）& カメラ制御
+│   ├── permutation-graph.ts # ステッカー置換グラフ (SVG) & 18手置換定義
+│   ├── net-animator.ts      # 2D 展開図回転アニメーション（円弧・スライド・ジャンプ・残像）
 │   ├── cube-store.ts        # 状態管理・Undo/Redo・localStorage 永続化
 │   ├── storage-key.ts       # パス正規化済み localStorage キー生成
 │   ├── keyboard-shortcuts.ts # キーボードショートカット制御
@@ -554,6 +564,7 @@ npm run preview
 │   ├── camera-2x2.spec.ts      # 2×2×2 カメラ認識機能テスト（サンプリング・展開図・エディタ連携）
 │   ├── accessibility.spec.ts   # axe-core a11y 監査
 │   ├── app.spec.ts             # 基本 UI / 操作テスト
+│   ├── permutation-graph.spec.ts # 置換グラフ・展開図切替・54セル矢印・2Dアニメーションテスト
 │   ├── camera-live.spec.ts     # WebRTC ライブカメラテスト
 │   ├── camera-input.spec.ts    # 静止画色認識テスト
 │   ├── solution-structure.spec.ts # フェーズ分割・トリガームーブ検証
@@ -571,6 +582,13 @@ npm run preview
 ├── vite.config.ts
 └── playwright.config.ts
 ```
+
+---
+
+## 参考・謝辞
+
+- **[Cube Solver Lab (cube-solver.org)](https://cube-solver.org/ja/)**（[GitHub (`neichen/cube-solver`)](https://github.com/neichen/cube-solver)、MIT License）:
+  - ステッカー置換グラフ表示（`permutation-graph.ts`）の同心円トラック・軌跡表現において、同サイトのグラフ表示を参考にしました。
 
 ---
 

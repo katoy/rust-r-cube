@@ -126,11 +126,26 @@ pub fn from_file_format(s: &str) -> Result<Cube> {
 
     let mut cube = Cube { stickers };
 
-    // スキャン途中（Grayあり）でない場合は、向きを初期化
+    // スキャン途中（Grayあり）でない場合は、物理的に正しい向きを復元（不正盤面時はフォールバック）
     let has_gray = cube.stickers.iter().any(|s| s.color == Color::Gray);
-    if !has_gray {
+    if !has_gray && cube.restore_orientation_instantly().is_err() {
         cube = cube.with_clockwise_orientations();
     }
 
     Ok(cube)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_from_file_format_fallback_when_restore_fails() {
+        let content = "WWWW\nWWWWWWWWWWWWWWWW\nWWWW";
+        let cube = from_file_format(content).unwrap();
+        assert_eq!(cube.stickers[0].orientation, 1);
+        assert_eq!(cube.stickers[1].orientation, 2);
+        assert_eq!(cube.stickers[2].orientation, 0);
+        assert_eq!(cube.stickers[3].orientation, 3);
+    }
 }

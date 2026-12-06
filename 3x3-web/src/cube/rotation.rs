@@ -108,10 +108,8 @@ fn is_in_layer(pos: Vec3, axis: Vec3, layer_val: i8) -> bool {
         (pos.x.round() as i8) == layer_val
     } else if axis == Vec3::Y {
         (pos.y.round() as i8) == layer_val
-    } else if axis == Vec3::Z {
-        (pos.z.round() as i8) == layer_val
     } else {
-        false
+        axis == Vec3::Z && (pos.z.round() as i8) == layer_val
     }
 }
 

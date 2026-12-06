@@ -1,5 +1,6 @@
 pub mod c2x2;
 pub mod c3x3;
+pub mod verifier;
 
 pub use c3x3::cfop;
 pub use c3x3::coord;
@@ -266,7 +267,7 @@ pub fn solve_state_with_algorithm(
         cube == coord::RawCube::default()
     };
     if is_already_solved {
-        return Ok(result(
+        let res = result(
             &cube,
             state,
             &[],
@@ -279,7 +280,9 @@ pub fn solve_state_with_algorithm(
                 _ => "kociemba",
             },
             Vec::new(),
-        ));
+        );
+        verifier::verify_result_data(state, include_orientation, initial_centers, &res)?;
+        return Ok(res);
     }
     if budget_ms == 0 {
         return Err("探索時間の上限に達しました。".into());
@@ -419,10 +422,10 @@ pub fn solve_state_with_algorithm(
         phase_infos = opt_phases;
     }
 
-    // 解法適用後の完成状態を無条件に検証（原則 ①）
+    // 解法適用後の完成状態を無条件に検証（原則 ① ＋ 独立ステッカー検算）
     verify_solution(&cube, &moves, include_orientation, initial_centers)?;
 
-    Ok(result(
+    let res = result(
         &cube,
         state,
         &moves,
@@ -430,7 +433,9 @@ pub fn solve_state_with_algorithm(
         total_nodes,
         normalized_algorithm,
         phase_infos,
-    ))
+    );
+    verifier::verify_result_data(state, include_orientation, initial_centers, &res)?;
+    Ok(res)
 }
 
 #[inline]

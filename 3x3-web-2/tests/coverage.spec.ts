@@ -1722,6 +1722,10 @@ test.describe("E2E Coverage with CDP", () => {
         (client2 as any).pending = {
           id: 1000,
           revision: 2,
+          request: {
+            state: solved,
+            includeOrientation: true,
+          },
           resolve: () => {},
           reject: () => {},
         };
@@ -1730,9 +1734,277 @@ test.describe("E2E Coverage with CDP", () => {
             kind: "result",
             id: 1000,
             revision: 2,
-            result: { moves: ["R"], elapsed: 10, cost: 1 },
+            result: {
+              state: solved,
+              moves: [],
+              states: [solved],
+              elapsed_ms: 10,
+              nodes: 1,
+            },
           },
         } as any);
+        (client2 as any).pending = {
+          id: 1001,
+          revision: 3,
+          request: {
+            state: solved,
+            includeOrientation: true,
+          },
+          resolve: () => {},
+          reject: () => {},
+        };
+        (client2 as any).worker?.onmessage?.({
+          data: {
+            kind: "result",
+            id: 1001,
+            revision: 3,
+            result: {
+              state: solved,
+              moves: ["R"],
+              states: [solved, solved],
+              elapsed_ms: 10,
+              nodes: 1,
+            },
+          },
+        } as any);
+
+        // --- solution-verifier.ts ---
+        const { verifySolutionResult } =
+          await import("/web/solution-verifier.ts");
+        const solved2x2 = "UUUURRRRFFFFDDDDLLLLBBBB";
+        verifySolutionResult(
+          {
+            state: solved,
+            includeOrientation: true,
+            centerRotations: [0, 0, 0, 0, 0, 0],
+            cubeType: "3x3",
+          },
+          {
+            state: solved,
+            moves: [],
+            states: [solved],
+            elapsed_ms: 1,
+            nodes: 0,
+            phases: [{ name: "完了", start: 0, end: 0 }],
+          },
+        );
+        verifySolutionResult(
+          { state: solved2x2, includeOrientation: true, cubeType: "2x2" },
+          {
+            state: solved2x2,
+            moves: [],
+            states: [solved2x2],
+            elapsed_ms: 1,
+            nodes: 0,
+          },
+        );
+        const rotated2x2 = "UUUUBBBBRRRRDDDDFFFFLLLL";
+        verifySolutionResult(
+          { state: rotated2x2, includeOrientation: false, cubeType: "2x2" },
+          {
+            state: rotated2x2,
+            moves: [],
+            states: [rotated2x2],
+            elapsed_ms: 1,
+            nodes: 0,
+          },
+        );
+        // 1手移動の正常検算
+        const stateAfterR =
+          "UUFUUFUUFUUUUUUUUURRRRRRRRRLFFDFFDFFDDUDDUDDULLLLLLLLLBBBBBBBB";
+        // 正確な R の適用結果を permutation-graph から取得
+        const { getMovePerm } = await import("/web/permutation-graph.ts");
+        const permR = getMovePerm("3x3", "R")!;
+        const afterR = new Array(54);
+        for (let i = 0; i < 54; i++) afterR[permR[i]] = solved[i];
+        const rApplied = afterR.join("");
+        void stateAfterR;
+        verifySolutionResult(
+          {
+            state: rApplied,
+            includeOrientation: true,
+            centerRotations: [0, Math.PI / 2, 0, 0, 0, 0],
+          },
+          {
+            state: solved,
+            moves: ["R'"],
+            states: [rApplied, solved],
+            elapsed_ms: 1,
+            nodes: 1,
+          },
+        );
+        // 異常系網羅
+        assertThrows(() =>
+          verifySolutionResult(
+            { state: solved, includeOrientation: true },
+            null as any,
+          ),
+        );
+        assertThrows(() =>
+          verifySolutionResult({ state: solved, includeOrientation: true }, {
+            state: solved,
+          } as any),
+        );
+        assertThrows(() =>
+          verifySolutionResult(
+            { state: "BAD", includeOrientation: true },
+            {
+              state: "BAD",
+              moves: [],
+              states: ["BAD"],
+              elapsed_ms: 0,
+              nodes: 0,
+            },
+          ),
+        );
+        assertThrows(() =>
+          verifySolutionResult(
+            { state: solved, includeOrientation: true, cubeType: "2x2" },
+            {
+              state: solved,
+              moves: [],
+              states: [solved],
+              elapsed_ms: 0,
+              nodes: 0,
+            },
+          ),
+        );
+        assertThrows(() =>
+          verifySolutionResult(
+            { state: solved, includeOrientation: true },
+            { state: solved, moves: [], states: [], elapsed_ms: 0, nodes: 0 },
+          ),
+        );
+        assertThrows(() =>
+          verifySolutionResult(
+            { state: solved, includeOrientation: true },
+            {
+              state: solved,
+              moves: [],
+              states: [rApplied],
+              elapsed_ms: 0,
+              nodes: 0,
+            },
+          ),
+        );
+        assertThrows(() =>
+          verifySolutionResult(
+            { state: solved, includeOrientation: true },
+            {
+              state: solved,
+              moves: [],
+              states: [solved],
+              elapsed_ms: 0,
+              nodes: 0,
+              phases: "bad" as any,
+            },
+          ),
+        );
+        assertThrows(() =>
+          verifySolutionResult(
+            { state: solved, includeOrientation: true },
+            {
+              state: solved,
+              moves: [],
+              states: [solved],
+              elapsed_ms: 0,
+              nodes: 0,
+              phases: [{ name: " ", start: 0, end: 0 }],
+            },
+          ),
+        );
+        assertThrows(() =>
+          verifySolutionResult(
+            { state: solved, includeOrientation: true },
+            {
+              state: solved,
+              moves: ["X"],
+              states: [solved, solved],
+              elapsed_ms: 0,
+              nodes: 0,
+            },
+          ),
+        );
+        assertThrows(() =>
+          verifySolutionResult(
+            { state: solved, includeOrientation: true },
+            {
+              state: solved,
+              moves: ["R"],
+              states: [solved, solved],
+              elapsed_ms: 0,
+              nodes: 0,
+            },
+          ),
+        );
+        assertThrows(() =>
+          verifySolutionResult(
+            { state: solved, includeOrientation: true },
+            {
+              state: "TAMPERED",
+              moves: ["R"],
+              states: [solved, rApplied],
+              elapsed_ms: 0,
+              nodes: 0,
+            },
+          ),
+        );
+        assertThrows(() =>
+          verifySolutionResult(
+            { state: solved, includeOrientation: true },
+            {
+              state: rApplied,
+              moves: ["R"],
+              states: [solved, rApplied],
+              elapsed_ms: 0,
+              nodes: 0,
+            },
+          ),
+        );
+        assertThrows(() =>
+          verifySolutionResult(
+            {
+              state: solved,
+              includeOrientation: true,
+              centerRotations: [Math.PI, 0, 0, 0, 0, 0],
+            },
+            {
+              state: solved,
+              moves: [],
+              states: [solved],
+              elapsed_ms: 0,
+              nodes: 0,
+            },
+          ),
+        );
+        assertThrows(() =>
+          verifySolutionResult(
+            { state: rotated2x2, includeOrientation: true, cubeType: "2x2" },
+            {
+              state: rotated2x2,
+              moves: [],
+              states: [rotated2x2],
+              elapsed_ms: 0,
+              nodes: 0,
+            },
+          ),
+        );
+        assertThrows(() =>
+          verifySolutionResult(
+            {
+              state: "UUUULLLLFFFFDDDDRRRRBBBB",
+              includeOrientation: false,
+              cubeType: "2x2",
+            },
+            {
+              state: "UUUULLLLFFFFDDDDRRRRBBBB",
+              moves: [],
+              states: ["UUUULLLLFFFFDDDDRRRRBBBB"],
+              elapsed_ms: 0,
+              nodes: 0,
+            },
+          ),
+        );
         // init-error は generation がインクリメントされるため最後に呼ぶ
         (client2 as any).worker?.onmessage?.({
           data: { kind: "init-error", error: "初期化エラー" },
@@ -2333,7 +2605,10 @@ test.describe("E2E Coverage with CDP", () => {
         };
 
         // Case 1: 0手完成 + narrow viewport + selectComparedSolver(0手)
-        const origWidth = window.innerWidth;
+        const origWidthDesc = Object.getOwnPropertyDescriptor(
+          window,
+          "innerWidth",
+        );
         const origScrollTo = window.scrollTo;
         try {
           Object.defineProperty(window, "innerWidth", {
@@ -2359,10 +2634,9 @@ test.describe("E2E Coverage with CDP", () => {
           });
           c1.selectComparedSolver("kociemba");
         } finally {
-          Object.defineProperty(window, "innerWidth", {
-            configurable: true,
-            value: origWidth,
-          });
+          if (origWidthDesc) {
+            Object.defineProperty(window, "innerWidth", origWidthDesc);
+          }
           window.scrollTo = origScrollTo;
         }
 
@@ -3237,17 +3511,22 @@ test.describe("E2E Coverage with CDP", () => {
 
       // モバイル画面幅でのスクロール処理 (280-285行)
       await page.setViewportSize({ width: 375, height: 667 });
+      const solCloseMob = page.locator("#solution-close");
+      if (await solCloseMob.isVisible()) {
+        await solCloseMob.click();
+      }
       const tabScrambleMob = page.locator("#tab-scramble");
       if (await tabScrambleMob.isVisible()) {
         await tabScrambleMob.click();
       }
       const uBtn = page.locator('[data-move="U"]');
-      if (await uBtn.isVisible()) {
-        await uBtn.click();
-        await page.waitForTimeout(100);
-        await page.locator("#solve").click();
-        await page.waitForTimeout(600);
-      }
+      await expect(uBtn).toBeVisible();
+      await uBtn.click();
+      await page.waitForTimeout(100);
+      await page.locator("#solve").click();
+      await expect(page.locator("#solution-content")).toBeVisible({
+        timeout: 10000,
+      });
       await page.setViewportSize({ width: 1280, height: 800 });
 
       // 6. __cube_main_debug__ による内部関数の完全網羅 (69-72, 85-86, 240-248, 254-255, 336-340, 367-369, 376-384, 392-394, 419-421, 657-658, 696-698, 810-811行)
@@ -3416,9 +3695,13 @@ test.describe("E2E Coverage with CDP", () => {
           await dbg.seek(2, true);
           await dbg.seek(0, false);
 
-          // scene なし時のアニメーション待機 (366-369行)
+          // scene なし時（graphのみ）および scene/graph 両方なし時のアニメーション待機
+          const savedGraph = dbg.getGraph();
           dbg.setScene(null);
           await dbg.seek(1, true);
+          dbg.setGraph(undefined);
+          await dbg.seek(2, true);
+          dbg.setGraph(savedGraph);
           dbg.initScene(false);
 
           // play 再生ループ (392-394行)
@@ -3437,7 +3720,10 @@ test.describe("E2E Coverage with CDP", () => {
 
         // 8. solve の setInterval タイマー (357行) & innerWidth <= 740 での scrollTo (363-367行)
         try {
-          const origInnerWidth = window.innerWidth;
+          const origInnerWidthDesc = Object.getOwnPropertyDescriptor(
+            window,
+            "innerWidth",
+          );
           Object.defineProperty(window, "innerWidth", {
             get: () => 500,
             configurable: true,
@@ -3452,13 +3738,12 @@ test.describe("E2E Coverage with CDP", () => {
             await new Promise((r) => setTimeout(r, 150));
             return origSolve.apply(solver, args);
           };
-          await dbg.solve(500);
+          await dbg.solve(5000);
           solver.solve = origSolve;
           window.scrollTo = origScrollTo;
-          Object.defineProperty(window, "innerWidth", {
-            get: () => origInnerWidth,
-            configurable: true,
-          });
+          if (origInnerWidthDesc) {
+            Object.defineProperty(window, "innerWidth", origInnerWidthDesc);
+          }
         } catch (_err) {
           // タイマー処理例外を想定
         }
@@ -3596,6 +3881,145 @@ test.describe("E2E Coverage with CDP", () => {
         // fallback (240-248行)
         dbg.fallback();
 
+        // 15b. permutation-graph.ts & stageViewMode / subViewType UI 全パス網羅
+        document.getElementById("stage-mode-graph")?.click();
+        document.getElementById("stage-mode-3d")?.click();
+        document.getElementById("stage-mode-both")?.click();
+        document.getElementById("subview-net")?.click();
+        dbg.refresh();
+        await dbg.applyAlgorithm("F");
+        await dbg.applyAlgorithm("F'");
+        document.getElementById("stage-mode-3d")?.click();
+        document.getElementById("stage-mode-both")?.click();
+        document.getElementById("subview-graph")?.click();
+        {
+          const naMod = await import("/web/net-animator.ts");
+          const modelMod = await import("/web/model.ts");
+          const viewMod = await import("/web/view.ts");
+          const naHost = document.createElement("div");
+          naHost.className = "cube-net";
+          naHost.style.width = "360px";
+          document.body.appendChild(naHost);
+          const na = new naMod.NetAnimator(naHost);
+          await na.animateTurn({
+            cubeType: "3x3",
+            move: "R",
+            fromState: SOLVED_STATE,
+            duration: 80,
+            onFinish: () => {},
+          });
+          const arrow0 = modelMod.getCellArrowInfo(
+            SOLVED_STATE,
+            [0, 0, 0, 0, 0, 0],
+          );
+          viewMod.net(
+            naHost,
+            SOLVED_STATE,
+            false,
+            undefined,
+            -1,
+            [0, 0, 0, 0, 0, 0],
+            undefined,
+            arrow0,
+          );
+          await na.animateTurn({
+            cubeType: "3x3",
+            move: "R",
+            fromState: SOLVED_STATE,
+            duration: 0,
+            onFinish: () => {},
+          });
+          await na.animateTurn({
+            cubeType: "3x3",
+            move: "INVALID",
+            fromState: SOLVED_STATE,
+            duration: 50,
+            onFinish: () => {},
+          });
+          await na.animateTurn({
+            cubeType: "3x3",
+            move: "F",
+            fromState: SOLVED_STATE,
+            duration: 160,
+            fromArrowInfo: arrow0,
+            toArrowInfo: arrow0,
+            onFinish: () => {},
+          });
+          await na.animateTurn({
+            cubeType: "3x3",
+            move: "R",
+            fromState: "",
+            duration: 160,
+            fromArrowInfo: arrow0,
+            toArrowInfo: arrow0,
+            onFinish: () => {},
+          });
+          const midNetAnim = na.animateTurn({
+            cubeType: "3x3",
+            move: "U'",
+            fromState: SOLVED_STATE,
+            duration: 2000,
+            fromArrowInfo: arrow0,
+            toArrowInfo: arrow0,
+            onFinish: () => {},
+          });
+          na.finish();
+          await midNetAnim;
+          viewMod.net(naHost, "UUUURRRRFFFFDDDDLLLLBBBB", false);
+          await na.animateTurn({
+            cubeType: "2x2",
+            move: "R2",
+            fromState: "UUUURRRRFFFFDDDDLLLLBBBB",
+            duration: 80,
+            onFinish: () => {},
+          });
+          naHost.style.display = "none";
+          await na.animateTurn({
+            cubeType: "3x3",
+            move: "R",
+            fromState: SOLVED_STATE,
+            duration: 80,
+            onFinish: () => {},
+          });
+          naHost.remove();
+        }
+        {
+          const pgMod = await import("/web/permutation-graph.ts");
+          const l3 = pgMod.getGraphLayout("3x3");
+          const l2 = pgMod.getGraphLayout("2x2");
+          if (l3.nodes.length !== 54 || l2.nodes.length !== 24) {
+            throw new Error("Unexpected graph layout node count");
+          }
+          const testHost = document.createElement("div");
+          testHost.style.width = "320px";
+          testHost.style.height = "320px";
+          document.body.appendChild(testHost);
+          const g = new pgMod.PermutationGraph(testHost);
+          if (g.getCubeType() !== "3x3") {
+            throw new Error("Expected default 3x3 cubeType");
+          }
+          g.setCubeType("3x3");
+          g.setCubeType("2x2", "UUUURRRRFFFFDDDDLLLLBBBB");
+          g.setCubeType("3x3", "");
+          g.show(SOLVED_STATE);
+          await g.animateTurn("R", SOLVED_STATE, SOLVED_STATE, 0);
+          await g.animateTurn("NOOP", SOLVED_STATE, SOLVED_STATE, 40);
+          await g.animateTurn("R2", SOLVED_STATE, SOLVED_STATE, 90);
+          const midAnim = g.animateTurn("U'", SOLVED_STATE, SOLVED_STATE, 2000);
+          g.finish();
+          await midAnim;
+          testHost.style.width = "260px";
+          testHost.getBoundingClientRect();
+          await new Promise((r) => setTimeout(r, 50));
+          testHost.style.width = "0px";
+          testHost.style.height = "0px";
+          g.fit();
+          g.updateAriaLabel("テスト");
+          (g as any).resizeRafId = requestAnimationFrame(() => {});
+          g.dispose();
+          testHost.remove();
+        }
+
         // 16. presets-controller.ts: initializePresets try/catch (2x2 & 3x3)
         const presetBtns = document.getElementById("preset-buttons");
         if (presetBtns) {
@@ -3681,10 +4105,14 @@ test.describe("E2E Coverage with CDP", () => {
               cubeType: "2x2",
               state: "UUUURRRRFFFFDDDDLLLLBBBB",
               solverAlgorithm: "ortega",
+              stageViewMode: "graph",
+              subViewType: "net",
             }),
           );
           dbg.setMainReady(true);
           await dbg.start();
+          dbg.setSubViewType("graph");
+          dbg.setStageViewMode("both");
           document.getElementById("cube-type-3x3")?.click();
         }
 

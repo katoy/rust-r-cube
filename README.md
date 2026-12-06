@@ -43,6 +43,7 @@ Three.js + TypeScript + Rust (WASM WebWorker) によるモダンでリッチな 
   - **超軽量 WASM & 高速ソルバー**: `CUBE0002` 形式の 4-bit パック直接枝刈りテーブル（ゼロコピー `Cow<'static, [u8]>`）と実行時 10 手 Phase 2 移動テーブルにより、WASM バイナリを gzip 約 914 KB（`dist/` 約 926 KB）・リニアメモリ約 4.9 MiB へ軽量化。3×3 Kociemba は深さ 0 からの 6 方向交互探索により色のみ全件 20 手以内保証（WASM 平均約 21 ms）・センター向き同時最適化平均約 203 ms、Thistlethwaite は座標ベース実装で < 0.1 ms、2×2 Optimal（`<U, R, F>` 3 面限定・11 手 HTM 以内）＆ Ortega（5,670 状態第 1 面距離表）も < 0.1 ms で解決。
   - Web Worker による完全非同期の探索エンジン実行（UIフリーズなし）。
   - Three.js による高品質3Dアニメーション、視点プリセット切替（標準・前・上・右）、WebGL非対応時の2D展開図自動フォールバック。
+  - **ステッカー置換グラフ & ライブ 2D 展開図ビュー**: [Cube Solver Lab (cube-solver.org)](https://cube-solver.org/ja/) を参考に実装した同心円上のステッカー置換グラフ表示と、全 54 セル矢印・回転アニメーション付きのライブ 2D 展開図を搭載（3D／グラフ・展開図の単独表示・同時表示を切替可能）。
   - PWA による完全なオフライン起動＆ホーム画面インストール対応（初回訪問時に自動プリキャッシュ。スマホでの詳しい利用手順は [3x3-web-2 README](./3x3-web-2/README.md#-スマートフォンでのオフライン利用-pwa) を参照）。
   - 解法フェーズ分解（Phase 1 / Phase 2、2×2 OLL/PLL/PBL）およびトリガームーブ（Sexy Move、Sune 等）の自動注釈。
   - Web Audio API による効果音（回転音、達成ファンファーレ音）＆ キーボード入力時の視覚的キーフィードバック。
@@ -158,6 +159,13 @@ GitHub Actions により、プッシュおよびプルリクエストに対し�
 - ビルド高速化のため `sccache` を活用し、キャッシュが存在しない場合は通常のビルドに自動フォールバック。
 
 詳細な開発手順やテスト方法については、各プロジェクト（[2x2](./2x2/README.md), [2x2-web](./2x2-web/README.md), [3x3-web](./3x3-web/README.md), [3x3-web-2](./3x3-web-2/README.md)）の `README.md` を参照してください。
+
+---
+
+## 参考・謝辞
+
+- **[Cube Solver Lab (cube-solver.org)](https://cube-solver.org/ja/)**（[GitHub (`neichen/cube-solver`)](https://github.com/neichen/cube-solver)、MIT License）:
+  - `3x3-web-2` (Cube Studio) のステッカー置換グラフ表示の設計・表現において、同サイトのグラフ表示を参考にしました。
 
 ---
 

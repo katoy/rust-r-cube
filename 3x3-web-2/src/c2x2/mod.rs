@@ -109,7 +109,7 @@ pub fn solve(
     }
     let final_state = states.last().expect("states has initial state").clone();
 
-    Ok(ResultData {
+    let res = ResultData {
         state: final_state,
         moves: moves.iter().map(|m| cube::notation(*m)).collect(),
         states,
@@ -117,7 +117,9 @@ pub fn solve(
         nodes,
         algorithm: algo_name,
         phases,
-    })
+    };
+    crate::verifier::verify_result_data(state, include_orientation, None, &res)?;
+    Ok(res)
 }
 
 /// 24文字の盤面が合法であるかを検証します。

@@ -235,7 +235,7 @@ export class CubeScene {
     this.pieces.push(mesh);
     this.root.add(mesh);
   }
-  private resize(immediate = false) {
+  resize(immediate = false) {
     if (immediate) {
       if (this.resizeRafId !== undefined) {
         cancelAnimationFrame(this.resizeRafId);

@@ -1,5 +1,6 @@
-use crate::coord::{move_cube_18, RawCube};
-use crate::search::Search;
+use crate::coord::RawCube;
+use crate::cube::apply;
+use crate::search::{axis_tables, conjugate_axis, Search};
 use crate::tables::{MoveTable, PruningTable};
 use web_time::Instant;
 
@@ -9,6 +10,19 @@ pub struct KorfSolution {
     pub is_optimal: bool,
 }
 
+#[derive(Clone, Copy)]
+struct AxisCoords {
+    t0: u16,
+    f0: u16,
+    s0: u16,
+    t1: u16,
+    f1: u16,
+    s1: u16,
+    t2: u16,
+    f2: u16,
+    s2: u16,
+}
+
 pub struct KorfSearch {
     start: Instant,
     budget_ms: u128,
@@ -16,14 +30,22 @@ pub struct KorfSearch {
     pub nodes: u64,
     pub timed_out: bool,
     path: Vec<usize>,
+    initial: RawCube,
     mt: &'static MoveTable,
     pt: &'static PruningTable,
+    conj1: [usize; 18],
+    conj2: [usize; 18],
 }
 
 impl KorfSearch {
     pub fn new(budget_ms: u32) -> Self {
         let b = budget_ms as u128;
-        let main_b = (b * 7 / 10).min(b.saturating_sub(50));
+        let main_b = if b > 100 {
+            (b * 7 / 10).min(b - 50)
+        } else {
+            b * 7 / 10
+        };
+        let tables = axis_tables();
         Self {
             start: Instant::now(),
             budget_ms: b,
@@ -31,11 +53,15 @@ impl KorfSearch {
             nodes: 0,
             timed_out: false,
             path: Vec::with_capacity(32),
+            initial: RawCube::default(),
             mt: MoveTable::get(),
             pt: PruningTable::get(),
+            conj1: tables.conj_move[1],
+            conj2: tables.conj_move[2],
         }
     }
 
+    #[inline]
     fn exhausted(&mut self) -> bool {
         if self.timed_out {
             return true;
@@ -49,21 +75,32 @@ impl KorfSearch {
         false
     }
 
-    /// 数学的に厳密なアドミッシブル・ヒューリスティック関数（決して過大評価しない距離下界）
-    ///
-    /// Kociemba Phase 1 の目標群 G1 は完成状態 (Solved) を内包するため、
-    /// 完成状態に至る任意の手順は G1 への到達を内包する。
-    /// したがって、Twist/Slice および Flip/Slice 枝刈りテーブルによる下界値は、
-    /// 完成状態までの最短手数の真の下界（アドミッシブル）として 100% 有効である。
+    /// 3 軸共役の Twist/Slice および Flip/Slice 枝刈りテーブルによるアドミッシブル下界
     #[inline]
-    fn heuristic(&self, cube: &RawCube, twist: usize, flip: usize, slice: usize) -> u8 {
-        let h_ts = self.pt.get_twist_slice(twist, slice);
-        let h_fs = self.pt.get_flip_slice(flip, slice);
-        let bad_cp = (0..8).filter(|&i| cube.cp[i] as usize != i).count() as u8;
-        let bad_ep = (0..12).filter(|&i| cube.ep[i] as usize != i).count() as u8;
-        h_ts.max(h_fs)
-            .max(bad_cp.div_ceil(4))
-            .max(bad_ep.div_ceil(4))
+    fn heuristic(&self, c: &AxisCoords) -> u8 {
+        self.pt
+            .get_twist_slice(c.t0 as usize, c.s0 as usize)
+            .max(self.pt.get_flip_slice(c.f0 as usize, c.s0 as usize))
+            .max(self.pt.get_twist_slice(c.t1 as usize, c.s1 as usize))
+            .max(self.pt.get_flip_slice(c.f1 as usize, c.s1 as usize))
+            .max(self.pt.get_twist_slice(c.t2 as usize, c.s2 as usize))
+            .max(self.pt.get_flip_slice(c.f2 as usize, c.s2 as usize))
+    }
+
+    fn init_coords(cube: &RawCube) -> AxisCoords {
+        let c1 = conjugate_axis(cube, 1);
+        let c2 = conjugate_axis(cube, 2);
+        AxisCoords {
+            t0: cube.get_twist(),
+            f0: cube.get_flip(),
+            s0: cube.get_ud_slice(),
+            t1: c1.get_twist(),
+            f1: c1.get_flip(),
+            s1: c1.get_ud_slice(),
+            t2: c2.get_twist(),
+            f2: c2.get_flip(),
+            s2: c2.get_ud_slice(),
+        }
     }
 
     pub fn solve(&mut self, cube: &RawCube) -> Option<KorfSolution> {
@@ -74,19 +111,15 @@ impl KorfSearch {
             });
         }
 
-        // 初期座標を1度だけ計算（以降は MoveTable により O(1) で遷移）
-        let init_twist = cube.get_twist() as usize;
-        let init_flip = cube.get_flip() as usize;
-        let init_slice = cube.get_ud_slice() as usize;
-        let start_depth = self
-            .heuristic(cube, init_twist, init_flip, init_slice)
-            .max(1);
+        self.initial = *cube;
+        let init = Self::init_coords(cube);
+        let start_depth = self.heuristic(&init).max(1);
 
         // 下界値から順に完全最短手を反復深化探索 (IDA*)
         let max_depth = 12; // ブラウザのレスポンス内で探索可能な深さ
         for depth in start_depth..=max_depth {
             self.path.clear();
-            if self.search(cube, init_twist, init_flip, init_slice, depth, 99) {
+            if self.search(init, depth, 99) {
                 return Some(KorfSolution {
                     moves: self.path.clone(),
                     is_optimal: true,
@@ -112,40 +145,23 @@ impl KorfSearch {
         })
     }
 
-    fn search(
-        &mut self,
-        cube: &RawCube,
-        twist: usize,
-        flip: usize,
-        slice: usize,
-        depth: u8,
-        last_face: usize,
-    ) -> bool {
+    fn search(&mut self, c: AxisCoords, depth: u8, last_face: usize) -> bool {
         self.nodes += 1;
         if self.exhausted() {
             return false;
         }
 
         if depth == 0 {
-            return *cube == RawCube::default();
-        }
-
-        let max_bad = depth * 4;
-        let bad_cp = (0..8).filter(|&i| cube.cp[i] as usize != i).count() as u8;
-        if bad_cp > max_bad {
-            return false;
-        }
-        let bad_ep = (0..12).filter(|&i| cube.ep[i] as usize != i).count() as u8;
-        if bad_ep > max_bad {
-            return false;
-        }
-        if self
-            .pt
-            .get_twist_slice(twist, slice)
-            .max(self.pt.get_flip_slice(flip, slice))
-            > depth
-        {
-            return false;
+            return c.t0 == 0
+                && c.f0 == 0
+                && c.s0 == 0
+                && c.t1 == 0
+                && c.f1 == 0
+                && c.s1 == 0
+                && c.t2 == 0
+                && c.f2 == 0
+                && c.s2 == 0
+                && apply(&self.initial, &self.path) == RawCube::default();
         }
 
         let next_depth = depth - 1;
@@ -154,33 +170,63 @@ impl KorfSearch {
                 continue;
             }
             for turn in 0..3 {
-                let m = face * 3 + turn;
-                let next_slice = self.mt.ud_slice[slice][m] as usize;
-                let next_twist = self.mt.twist[twist][m] as usize;
-                let next_flip;
+                let m0 = face * 3 + turn;
+                let ns0 = self.mt.ud_slice[c.s0 as usize][m0];
+                let nt0 = self.mt.twist[c.t0 as usize][m0];
+
+                let m1 = self.conj1[m0];
+                let ns1 = self.mt.ud_slice[c.s1 as usize][m1];
+                let nt1 = self.mt.twist[c.t1 as usize][m1];
+
+                let m2 = self.conj2[m0];
+                let ns2 = self.mt.ud_slice[c.s2 as usize][m2];
+                let nt2 = self.mt.twist[c.t2 as usize][m2];
+
+                let (nf0, nf1, nf2);
                 if next_depth == 0 {
-                    if next_twist != 0 || next_slice != 0 {
+                    if nt0 != 0 || ns0 != 0 || nt1 != 0 || ns1 != 0 || nt2 != 0 || ns2 != 0 {
                         continue;
                     }
-                    next_flip = self.mt.flip[flip][m] as usize;
-                    if next_flip != 0 {
+                    nf0 = self.mt.flip[c.f0 as usize][m0];
+                    nf1 = self.mt.flip[c.f1 as usize][m1];
+                    nf2 = self.mt.flip[c.f2 as usize][m2];
+                    if nf0 != 0 || nf1 != 0 || nf2 != 0 {
                         continue;
                     }
                 } else {
-                    if self.pt.get_twist_slice(next_twist, next_slice) > next_depth {
+                    if self.pt.get_twist_slice(nt0 as usize, ns0 as usize) > next_depth
+                        || self.pt.get_twist_slice(nt1 as usize, ns1 as usize) > next_depth
+                        || self.pt.get_twist_slice(nt2 as usize, ns2 as usize) > next_depth
+                    {
                         continue;
                     }
-                    next_flip = self.mt.flip[flip][m] as usize;
-                    if self.pt.get_flip_slice(next_flip, next_slice) > next_depth {
+                    nf0 = self.mt.flip[c.f0 as usize][m0];
+                    if self.pt.get_flip_slice(nf0 as usize, ns0 as usize) > next_depth {
+                        continue;
+                    }
+                    nf1 = self.mt.flip[c.f1 as usize][m1];
+                    if self.pt.get_flip_slice(nf1 as usize, ns1 as usize) > next_depth {
+                        continue;
+                    }
+                    nf2 = self.mt.flip[c.f2 as usize][m2];
+                    if self.pt.get_flip_slice(nf2 as usize, ns2 as usize) > next_depth {
                         continue;
                     }
                 }
-                let next_cube = cube.multiply(move_cube_18(m));
 
-                self.path.push(m);
-                if self.search(
-                    &next_cube, next_twist, next_flip, next_slice, next_depth, face,
-                ) {
+                let next_c = AxisCoords {
+                    t0: nt0,
+                    f0: nf0,
+                    s0: ns0,
+                    t1: nt1,
+                    f1: nf1,
+                    s1: ns1,
+                    t2: nt2,
+                    f2: nf2,
+                    s2: ns2,
+                };
+                self.path.push(m0);
+                if self.search(next_c, next_depth, face) {
                     return true;
                 }
                 self.path.pop();
@@ -194,14 +240,6 @@ impl KorfSearch {
 }
 
 /// 群論的冗長手の判定（正規手順列 Canonical Move Sequence の強制）
-///
-/// 1. `face == last`: 同一面の連続回転（例: R R）を排除。
-/// 2. `(3..6).contains(&last) && face + 3 == last`:
-///    可換な対向面ペア（U↔D, R↔L, F↔B）について、インデックスが大きい面（D, L, B: 3..6）の直後に
-///    インデックスが小さい面（U, R, F: 0..3）が来る手順（例: D U, L R, B F）を排除し、
-///    順序を常に「小→大」（U D, R L, F B）に一意固定。
-///    この順序固定により、対向面ブロックは長さ最大2（小→大）に制限され、
-///    R L R や U D U のような対向面を挟んだ同面連続も自動的に100%遮断される。
 fn redundant(face: usize, last: usize) -> bool {
     face == last || ((3..6).contains(&last) && face + 3 == last)
 }
@@ -235,7 +273,7 @@ mod tests {
 
     #[test]
     fn test_korf_medium_scramble_optimal() {
-        // 深さ6〜7手のスクランブルも PDB 枝刈りにより IDA* で瞬時に最短解を導出
+        // 深さ6〜7手のスクランブルも 3 軸 PDB 枝刈りにより IDA* で瞬時に最短解を導出
         let cube = RawCube::default();
         let sc = parse_moves("R U2 R' D F2 D'").unwrap();
         let scrambled = apply(&cube, &sc);
@@ -248,15 +286,26 @@ mod tests {
     }
 
     #[test]
+    fn test_korf_low_budget_still_searches_ida_star() {
+        // budget_ms <= 50 でも main_budget_ms が 0 にならず短いスクランブルを最適解決できること
+        let sc = parse_moves("R U F'").unwrap();
+        let scrambled = apply(&RawCube::default(), &sc);
+        let mut korf = KorfSearch::new(30);
+        assert!(korf.main_budget_ms > 0);
+        let sol = korf.solve(&scrambled).unwrap();
+        assert_eq!(sol.moves.len(), 3);
+        assert!(sol.is_optimal);
+        assert_eq!(apply(&scrambled, &sol.moves), RawCube::default());
+    }
+
+    #[test]
     fn test_korf_timeout_in_search() {
         let cube = RawCube::default();
         let mut korf = KorfSearch::new(1);
-        korf.nodes = 4094;
+        korf.nodes = 4095;
         korf.start = Instant::now() - std::time::Duration::from_secs(1);
-        let twist = cube.get_twist() as usize;
-        let flip = cube.get_flip() as usize;
-        let slice = cube.get_ud_slice() as usize;
-        assert!(!korf.search(&cube, twist, flip, slice, 2, 99));
+        let coords = KorfSearch::init_coords(&cube);
+        assert!(!korf.search(coords, 2, 99));
         assert!(korf.timed_out);
     }
 
@@ -299,5 +348,17 @@ mod tests {
         let scrambled = apply(&cube, &sc);
         let mut korf = KorfSearch::new(0);
         assert!(korf.solve(&scrambled).is_none());
+    }
+
+    #[test]
+    fn test_korf_next_depth_zero_flip_prune() {
+        // 2つのエッジだけ反転させた状態に U を回すと、U' (depth 1 -> next_depth 0) で twist/slice=0 かつ flip!=0 になる
+        let mut flipped = RawCube::default();
+        flipped.eo[0] = 1;
+        flipped.eo[1] = 1;
+        let state = apply(&flipped, &[0]);
+        let mut korf = KorfSearch::new(1000);
+        let c = KorfSearch::init_coords(&state);
+        assert!(!korf.search(c, 1, 99));
     }
 }

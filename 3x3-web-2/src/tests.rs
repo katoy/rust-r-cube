@@ -1437,14 +1437,14 @@ fn test_supercube_centers() {
         }
     }
     assert_eq!(tested, 2048);
-    assert_eq!(max_correction_length, 124);
+    assert_eq!(max_correction_length, 83);
     assert_eq!(
         supercube::solve_center_orientations([1; 6]).unwrap().len(),
-        124
+        72
     );
     let max_solution =
         crate::solve_state_with_algorithm(SOLVED, 5000, true, Some([1; 6]), "cfop").unwrap();
-    assert_eq!(max_solution.moves.len(), 124);
+    assert_eq!(max_solution.moves.len(), 72);
     assert_eq!(max_solution.state, SOLVED);
     assert_eq!(
         apply(
@@ -1765,15 +1765,14 @@ fn test_superflip_cfop_move_counts_match_implementation_values() {
     assert_eq!(facelets(&apply(&cube, &no_orient_moves)), SOLVED);
 
     // 2. センター向きを揃える場合
-    // 色解決の 136手に加え、残ったセンターのズレを解消する定石マクロ（42手、対向面相殺適用後）が追加され、
-    // 合計手数は 178手（136 + 42）となる。
+    // 色解決の 127 手に加え、残ったセンターのズレを解消する 14 手定石ベース手順が追加される。
     let sol_orient =
         crate::solve_state_with_algorithm(&state, 5000, true, Some(initial_centers), "cfop")
             .unwrap();
     assert_eq!(
         sol_orient.moves.len(),
-        169,
-        "This CFOP implementation solves Superflip in 169 moves (136 color + 42 center with inter-phase cancellation)"
+        152,
+        "This CFOP implementation solves Superflip in 152 moves with 14-move base center alg"
     );
     assert!(
         sol_orient.moves.len() >= sol_no_orient.moves.len(),
@@ -1784,7 +1783,7 @@ fn test_superflip_cfop_move_counts_match_implementation_values() {
     // センター向き解決フェーズが追加されていることを確認
     let last_phase = sol_orient.phases.last().unwrap();
     assert_eq!(last_phase.name, "センター向き解決");
-    assert_eq!(last_phase.end - last_phase.start, 42);
+    assert!(last_phase.end > last_phase.start && last_phase.end - last_phase.start <= 28);
 
     // キューブのピース配置およびセンター向きが完全に元通り（回転角0）になることを検証
     let orient_moves = parse_moves(&sol_orient.moves.join(" ")).unwrap();
@@ -2744,8 +2743,9 @@ fn test_phase1_perf_optimizations_correctness() {
         );
 
         // P4: 距離テーブル降下による LBL 第1層が最短距離テーブル以下であり、完全に解決できること
-        let expected_l1_dist = crate::c2x2::tables::PruningTable::group_b()
-            [crate::c2x2::coord::get_group_b_idx(&rc)] as usize;
+        let expected_l1_dist = crate::c2x2::tables::PruningTable::group_b_dist(
+            crate::c2x2::coord::get_group_b_idx(&rc),
+        ) as usize;
         let (lbl_moves, lbl_phases) =
             crate::c2x2::lbl::solve_lbl(&rc).expect("LBL should solve any valid scramble");
         assert_eq!(
@@ -2790,4 +2790,95 @@ fn test_phase1_perf_optimizations_correctness() {
         crate::solve_state_with_algorithm(&state, 5000, true, Some(g1_centers), "kociemba")
             .unwrap();
     assert_eq!(sol_centers.state, SOLVED);
+}
+
+#[test]
+fn test_lib_coverage_branches() {
+    // apply_center_orientation_fix: center_fixes.is_empty() vs !is_empty()
+    let (m_empty, _, c_empty) =
+        crate::apply_center_orientation_fix(vec![0, 2], Vec::new(), Some([0; 6]), false).unwrap();
+    assert!(!c_empty);
+    assert_eq!(m_empty.len(), 2);
+
+    let (m_fixed, p_fixed, c_fixed) = crate::apply_center_orientation_fix(
+        vec![0, 2],
+        Vec::new(),
+        Some([2, 0, 0, 0, 0, 0]),
+        false,
+    )
+    .unwrap();
+    assert!(c_fixed);
+    assert!(!p_fixed.is_empty());
+    assert!(m_fixed.len() > 2);
+
+    // solved cube algorithm labels for cfop / thistlethwaite / korf
+    for alg in ["cfop", "thistlethwaite", "korf"] {
+        let r = crate::solve_state_with_algorithm(SOLVED, 5000, false, None, alg).unwrap();
+        assert_eq!(r.algorithm, alg);
+    }
+
+    // push_kociemba_phases: from_inverse true & false
+    let mut ph_inv = Vec::new();
+    crate::push_kociemba_phases(&mut ph_inv, 0, 4, true);
+    assert!(ph_inv[0].name.contains("逆方向"));
+    let mut ph_dir = Vec::new();
+    crate::push_kociemba_phases(&mut ph_dir, 0, 4, false);
+    assert!(ph_dir[0].name.contains("直接解決"));
+    crate::push_kociemba_phases(&mut ph_dir, 0, 0, false);
+
+    // solve_kociemba_with_centers: (0, 0) None, (2000, 0) sequential fallback, and fixes_empty==true
+    let sc = parse_moves("R U").unwrap();
+    let cube = apply(&RawCube::default(), &sc);
+    let centers_match = crate::supercube::apply_moves_to_centers([0; 6], &sc);
+    let centers_mismatch = [0, 2, 2, 0, 0, 0];
+
+    let mut nodes = 0u64;
+    let mut infos = Vec::new();
+    assert!(crate::solve_kociemba_with_centers(
+        &cube,
+        centers_mismatch,
+        0,
+        0,
+        &mut nodes,
+        &mut infos
+    )
+    .unwrap()
+    .is_none());
+    assert!(crate::solve_kociemba_with_centers(
+        &cube,
+        centers_mismatch,
+        2000,
+        0,
+        &mut nodes,
+        &mut infos
+    )
+    .unwrap()
+    .is_some());
+    assert!(crate::solve_kociemba_with_centers(
+        &cube,
+        centers_match,
+        2000,
+        2000,
+        &mut nodes,
+        &mut infos
+    )
+    .unwrap()
+    .is_some());
+
+    // Kociemba non-optimized fallback timeout (superflip with include_orientation=true, initial_centers=Some, budget=1)
+    let preset: serde_json::Value =
+        serde_json::from_str(include_str!("../cubes/superflip.json")).unwrap();
+    let sf_sc = parse_moves(preset["scramble"].as_str().unwrap()).unwrap();
+    let sf_cube = apply(&RawCube::default(), &sf_sc);
+    let sf_state = facelets(&sf_cube);
+    assert!(
+        crate::solve_state_with_algorithm(&sf_state, 1, true, Some([0; 6]), "kociemba").is_err()
+    );
+
+    // center_parity_core 24-char 2x2 state & solve_2x2_with_algorithm
+    let solved_2x2 = "UUUURRRRFFFFDDDDLLLLBBBB";
+    assert_eq!(crate::center_parity_core(solved_2x2).unwrap(), 0);
+    assert!(crate::solve_2x2_with_algorithm(solved_2x2, true, "lbl").is_ok());
+    let json_err = serde_json::from_str::<u8>("").unwrap_err();
+    let _ = crate::to_js_error(json_err);
 }

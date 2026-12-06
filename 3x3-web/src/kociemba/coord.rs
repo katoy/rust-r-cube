@@ -381,10 +381,10 @@ impl RawCube {
                     Edge::BR
                 }
                 _ => {
-                    tracing::warn!(
-                        "Edge identification failure at index {}: c1={:?}, c2={:?}, expected U={:?}, D={:?}, L={:?}, R={:?}, F={:?}, B={:?}",
-                        i, c1, c2, u_color, d_color, l_color, r_color, f_color, b_color
+                    let detail = format!(
+                        "Edge identification failure at index {i}: c1={c1:?}, c2={c2:?}, expected U={u_color:?}, D={d_color:?}, L={l_color:?}, R={r_color:?}, F={f_color:?}, B={b_color:?}"
                     );
+                    tracing::warn!("{detail}");
                     return Err(format!(
                         "Invalid edge colors at index {}: {:?}, {:?}",
                         i, c1, c2
@@ -448,7 +448,7 @@ impl RawCube {
             if (self.ep[i] as u8) >= 8 {
                 k -= 1;
             } else if k > 0 {
-                res += n_choose_k(i as i16, (k - 1) as i16);
+                res += n_choose_k(i, k - 1);
             }
         }
         res
@@ -456,11 +456,11 @@ impl RawCube {
 
     /// UDSlice を設定 (中層エッジの位置のみ設定、具体的なエッジの種類は任意)
     pub fn set_ud_slice(&mut self, ud_slice: u16) {
-        let mut k = 4;
+        let mut k = 4usize;
         let mut s = ud_slice;
         for i in (0..12).rev() {
-            if k > 0 && s >= n_choose_k(i as i16, (k - 1) as i16) {
-                s -= n_choose_k(i as i16, (k - 1) as i16);
+            if k > 0 && s >= n_choose_k(i, k - 1) {
+                s -= n_choose_k(i, k - 1);
                 self.ep[i] = Edge::UR; // placeholder
             } else if k > 0 {
                 self.ep[i] = Edge::FR; // placeholder
@@ -473,41 +473,21 @@ impl RawCube {
 
     /// コーナーの置換をインデックス化 (0..40319)
     pub fn get_cp(&self) -> u16 {
-        let mut cp = 0u32;
-        let p = self.cp.map(|c| c as u8).to_vec();
-        for i in 0..7 {
-            let mut k = 0;
-            for j in (i + 1)..8 {
-                if p[j] < p[i] {
-                    k += 1;
-                }
-            }
-            cp = cp * (8 - i as u32) + k as u32;
-        }
-        cp as u16
+        let p = self.cp.map(|c| c as u8);
+        rank_perm8(&p)
     }
 
     /// コーナーの置換を設定
     pub fn set_cp(&mut self, cp: u16) {
-        let mut available = (0..8).collect::<Vec<u8>>();
-        let mut cp_u32 = cp as u32;
-        let mut res = [0u8; 8];
-        for (i, item) in res.iter_mut().enumerate().take(7) {
-            let fact = factorial(7 - i as u8);
-            let idx = (cp_u32 / fact) as usize;
-            *item = available.remove(idx);
-            cp_u32 %= fact;
-        }
-        res[7] = available[0];
+        let res = unrank_perm8(cp);
+        let base = Self::default().cp;
         for (i, &item) in res.iter().enumerate() {
-            // SAFETY: res[i] は 0..7 の範囲内の値で、Corner enum の判別値と一致するため、transmute は安全
-            self.cp[i] = unsafe { std::mem::transmute::<u8, Corner>(item) };
+            self.cp[i] = base[item as usize];
         }
     }
 
     /// U/D面エッジの置換をインデックス化 (Phase 2, 0..40319)
     pub fn get_ep8(&self) -> u16 {
-        let mut ep8 = 0u32;
         let mut p = [0u8; 8];
         let mut count = 0;
         for &edge in &self.ep {
@@ -516,36 +496,17 @@ impl RawCube {
                 count += 1;
             }
         }
-        for i in 0..7 {
-            let mut k = 0;
-            for j in (i + 1)..8 {
-                if p[j] < p[i] {
-                    k += 1;
-                }
-            }
-            ep8 = ep8 * (8 - i as u32) + k as u32;
-        }
-        ep8 as u16
+        rank_perm8(&p)
     }
 
     /// U/D面エッジの置換を設定
     pub fn set_ep8(&mut self, ep8: u16) {
-        let mut available = (0..8).collect::<Vec<u8>>();
-        let mut ep8_u32 = ep8 as u32;
-        let mut res = [0u8; 8];
-        for (i, item) in res.iter_mut().enumerate().take(7) {
-            let fact = factorial(7 - i as u8);
-            let idx = (ep8_u32 / fact) as usize;
-            *item = available.remove(idx);
-            ep8_u32 %= fact;
-        }
-        res[7] = available[0];
-        // U/D面の8箇所に配置
+        let res = unrank_perm8(ep8);
+        let base = Self::default().ep;
         let mut count = 0;
         for edge in &mut self.ep {
             if (*edge as u8) < 8 {
-                // SAFETY: res[count] は 0..7 の範囲内の値で、Edge enum の判別値 (0..7) と一致するため、transmute は安全
-                *edge = unsafe { std::mem::transmute::<u8, Edge>(res[count]) };
+                *edge = base[res[count] as usize];
                 count += 1;
             }
         }
@@ -553,7 +514,6 @@ impl RawCube {
 
     /// 中層エッジの置換をインデックス化 (Phase 2, 0..23)
     pub fn get_slice_p(&self) -> u16 {
-        let mut slice_p = 0u32;
         let mut p = [0u8; 4];
         let mut count = 0;
         for &edge in &self.ep {
@@ -562,35 +522,17 @@ impl RawCube {
                 count += 1;
             }
         }
-        for i in 0..3 {
-            let mut k = 0;
-            for j in (i + 1)..4 {
-                if p[j] < p[i] {
-                    k += 1;
-                }
-            }
-            slice_p = slice_p * (4 - i as u32) + k as u32;
-        }
-        slice_p as u16
+        rank_perm4(&p)
     }
 
     /// 中層エッジの置換を設定
     pub fn set_slice_p(&mut self, slice_p: u16) {
-        let mut available = (0..4).collect::<Vec<u8>>();
-        let mut slice_p_u32 = slice_p as u32;
-        let mut res = [0u8; 4];
-        for (i, item) in res.iter_mut().enumerate().take(3) {
-            let fact = factorial(3 - i as u8);
-            let idx = (slice_p_u32 / fact) as usize;
-            *item = available.remove(idx);
-            slice_p_u32 %= fact;
-        }
-        res[3] = available[0];
+        let res = unrank_perm4(slice_p);
+        let base = Self::default().ep;
         let mut count = 0;
         for edge in &mut self.ep {
             if (*edge as u8) >= 8 {
-                // SAFETY: res[count] + 8 は 8..11 の範囲内の値で、Edge enum の判別値 (8:FR, 9:FL, 10:BL, 11:BR) と一致するため、transmute は安全
-                *edge = unsafe { std::mem::transmute::<u8, Edge>(res[count] + 8) };
+                *edge = base[res[count] as usize + 8];
                 count += 1;
             }
         }
@@ -599,10 +541,71 @@ impl RawCube {
 
 // --- 数学ユーティリティ ---
 
-fn n_choose_k(n: i16, mut k: i16) -> u16 {
-    if n < k || k < 0 {
-        return 0;
+#[inline]
+pub(crate) fn rank_perm8(p: &[u8; 8]) -> u16 {
+    let mut seen = 0u8;
+    let mut res = 0u32;
+    for (i, &raw) in p.iter().enumerate().take(7) {
+        let x = raw & 7;
+        let before = (seen & ((1u8 << x) - 1)).count_ones();
+        res = res * (8 - i as u32) + (x as u32 - before);
+        seen |= 1u8 << x;
     }
+    res as u16
+}
+
+#[inline]
+pub(crate) fn unrank_perm8(idx: u16) -> [u8; 8] {
+    const FACT7: [u32; 7] = [5040, 720, 120, 24, 6, 2, 1];
+    let mut available = [0u8, 1, 2, 3, 4, 5, 6, 7];
+    let mut val = idx as u32;
+    let mut res = [0u8; 8];
+    for i in 0..7 {
+        let fact = FACT7[i];
+        let k = (val / fact) as usize;
+        res[i] = available[k];
+        for j in k..(7 - i) {
+            available[j] = available[j + 1];
+        }
+        val %= fact;
+    }
+    res[7] = available[0];
+    res
+}
+
+#[inline]
+pub(crate) fn rank_perm4(p: &[u8; 4]) -> u16 {
+    let mut seen = 0u8;
+    let mut res = 0u32;
+    for (i, &raw) in p.iter().enumerate().take(3) {
+        let x = raw & 3;
+        let before = (seen & ((1u8 << x) - 1)).count_ones();
+        res = res * (4 - i as u32) + (x as u32 - before);
+        seen |= 1u8 << x;
+    }
+    res as u16
+}
+
+#[inline]
+pub(crate) fn unrank_perm4(idx: u16) -> [u8; 4] {
+    const FACT3: [u32; 3] = [6, 2, 1];
+    let mut available = [0u8, 1, 2, 3];
+    let mut val = idx as u32;
+    let mut res = [0u8; 4];
+    for i in 0..3 {
+        let fact = FACT3[i];
+        let k = (val / fact) as usize;
+        res[i] = available[k];
+        for j in k..(3 - i) {
+            available[j] = available[j + 1];
+        }
+        val %= fact;
+    }
+    res[3] = available[0];
+    res
+}
+
+fn n_choose_k(n: usize, mut k: usize) -> u16 {
     if k > n / 2 {
         k = n - k;
     }
@@ -611,14 +614,6 @@ fn n_choose_k(n: i16, mut k: i16) -> u16 {
         res = res * (n - i + 1) as u32 / i as u32;
     }
     res as u16
-}
-
-fn factorial(n: u8) -> u32 {
-    let mut res = 1u32;
-    for i in 2..=n {
-        res *= i as u32;
-    }
-    res
 }
 
 pub fn move_cube_18(mv_idx: usize) -> &'static RawCube {
@@ -692,12 +687,6 @@ impl FaceCube {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn test_n_choose_k_edge_cases() {
-        assert_eq!(n_choose_k(2, 5), 0);
-        assert_eq!(n_choose_k(2, -1), 0);
-    }
 
     #[test]
     fn test_face_cube_from_cube() {

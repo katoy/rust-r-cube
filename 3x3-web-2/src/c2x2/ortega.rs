@@ -55,10 +55,7 @@ pub fn solve_ortega(rc: &RawCube) -> Result<(Vec<usize>, Vec<PhaseInfo>), String
         cancel_redundant_moves_with_phases(total_moves, phases);
 
     // 検証
-    let final_cube = cube::apply(rc, &optimized_moves);
-    if final_cube != RawCube::default() {
-        return Err("Ortega法の解法検証に失敗しました。".to_string());
-    }
+    super::verify_solution(rc, &optimized_moves, true)?;
 
     Ok((optimized_moves, optimized_phases))
 }
@@ -106,20 +103,56 @@ fn apply_move_to_first_face_key(key: u16, m: usize) -> u16 {
     next_key
 }
 
+fn mask_to_comb_id() -> &'static [u8; 256] {
+    static MAP: OnceLock<[u8; 256]> = OnceLock::new();
+    MAP.get_or_init(|| {
+        let mut map = [255u8; 256];
+        let mut id = 0u8;
+        for m in 0u16..256 {
+            if m.count_ones() == 4 {
+                map[m as usize] = id;
+                id += 1;
+            }
+        }
+        map
+    })
+}
+
+#[inline]
+fn dense_first_face_idx(key: u16) -> usize {
+    let mut mask = 0u8;
+    let mut ori_idx = 0usize;
+    for i in 0..8 {
+        let code = (key >> (i * 2)) & 3;
+        if code != 0 {
+            mask |= 1u8 << i;
+            ori_idx = ori_idx * 3 + (code as usize - 1);
+        }
+    }
+    let cid = mask_to_comb_id()[mask as usize] as usize;
+    cid * 81 + ori_idx
+}
+
 fn first_face_table() -> &'static [u8] {
     static TABLE: OnceLock<Box<[u8]>> = OnceLock::new();
     TABLE
         .get_or_init(|| {
-            let mut table = vec![u8::MAX; 65536].into_boxed_slice();
+            let mut table = vec![u8::MAX; 5670].into_boxed_slice();
             let mut q = VecDeque::with_capacity(5670);
-            table[FIRST_FACE_GOAL as usize] = 0;
+            table[dense_first_face_idx(FIRST_FACE_GOAL)] = 0;
             q.push_back(FIRST_FACE_GOAL);
-            while let Some(key) = q.pop_front() {
-                let next_dist = table[key as usize] + 1;
+            let mut visited = 1usize;
+            'bfs: while let Some(key) = q.pop_front() {
+                let next_dist = table[dense_first_face_idx(key)] + 1;
                 for m in 0..18 {
                     let next_key = apply_move_to_first_face_key(key, m);
-                    if table[next_key as usize] == u8::MAX {
-                        table[next_key as usize] = next_dist;
+                    let didx = dense_first_face_idx(next_key);
+                    if table[didx] == u8::MAX {
+                        table[didx] = next_dist;
+                        visited += 1;
+                        if visited == 5670 {
+                            break 'bfs;
+                        }
                         q.push_back(next_key);
                     }
                 }
@@ -137,10 +170,7 @@ fn solve_first_face(cube: &RawCube) -> Result<Vec<usize>, String> {
 
     let table = first_face_table();
     let mut key = first_face_key(cube);
-    let mut dist = table[key as usize];
-    if dist == u8::MAX {
-        return Err("最初の1面の手順が見つかりませんでした。".into());
-    }
+    let mut dist = table[dense_first_face_idx(key)];
 
     let mut moves = Vec::with_capacity(dist as usize);
     let mut last_face = usize::MAX;
@@ -154,15 +184,14 @@ fn solve_first_face(cube: &RawCube) -> Result<Vec<usize>, String> {
             for turn in 0..3 {
                 let m = face * 3 + turn;
                 let next_key = apply_move_to_first_face_key(key, m);
-                if table[next_key as usize] == dist - 1 {
+                if table[dense_first_face_idx(next_key)] == dist - 1 {
                     found = Some((m, face, next_key));
                     break 'step;
                 }
             }
         }
-        let Some((m, face, next_key)) = found else {
-            return Err("最初の1面の手順が見つかりませんでした。".into());
-        };
+        let (m, face, next_key) =
+            found.expect("all 5670 first-face states have a distance-decreasing move");
         moves.push(m);
         key = next_key;
         last_face = face;
@@ -243,7 +272,7 @@ fn rotate_y(m: usize, times: usize) -> usize {
     face * 3 + turn
 }
 
-type ParsedPblEntry = (&'static str, [(Vec<usize>, RawCube); 4]);
+type ParsedPblEntry = (&'static str, Vec<(Vec<usize>, RawCube)>);
 
 fn parsed_pbl_algs() -> &'static [ParsedPblEntry] {
     static PARSED: OnceLock<Vec<ParsedPblEntry>> = OnceLock::new();
@@ -252,16 +281,18 @@ fn parsed_pbl_algs() -> &'static [ParsedPblEntry] {
             PBL_ALGORITHMS
                 .iter()
                 .map(|&(name, alg_str)| {
-                    let base = if alg_str.is_empty() {
-                        Vec::new()
-                    } else {
-                        cube::parse_moves(alg_str).unwrap()
-                    };
-                    let rots = std::array::from_fn(|y_rot| {
-                        let moves: Vec<usize> = base.iter().map(|&m| rotate_y(m, y_rot)).collect();
-                        let rc = cube::apply(&RawCube::default(), &moves);
-                        (moves, rc)
-                    });
+                    if alg_str.is_empty() {
+                        return (name, vec![(Vec::new(), RawCube::default())]);
+                    }
+                    let base = cube::parse_moves(alg_str).unwrap();
+                    let rots = (0..4)
+                        .map(|y_rot| {
+                            let moves: Vec<usize> =
+                                base.iter().map(|&m| rotate_y(m, y_rot)).collect();
+                            let rc = cube::apply(&RawCube::default(), &moves);
+                            (moves, rc)
+                        })
+                        .collect();
                     (name, rots)
                 })
                 .collect()
@@ -305,49 +336,40 @@ fn find_post_d(c: &RawCube) -> Option<Option<usize>> {
 }
 
 fn solve_pbl(cube: &RawCube) -> Result<(Vec<usize>, String), String> {
-    for &pre_u in &U_AUFS {
-        let after_u = if let Some(m) = pre_u {
+    // 4通りの Y 回転（0..4）と D_AUFS の組み合わせで全16通りの (U, D) 相対位置を網羅できるため、pre_u は不要
+    for &pre_d in &D_AUFS {
+        let after_pre = if let Some(m) = pre_d {
             cube.multiply(move_cube_18(m))
         } else {
             *cube
         };
-        for &pre_d in &D_AUFS {
-            let after_pre = if let Some(m) = pre_d {
-                after_u.multiply(move_cube_18(m))
-            } else {
-                after_u
-            };
 
-            for (name, rots) in parsed_pbl_algs() {
-                for (alg_moves, alg_cube) in rots {
-                    let after_alg = after_pre.multiply(alg_cube);
-                    // U / D の post-AUF はコーナーの向きを変えないため co != 0 は即枝刈りし、U 層と D 層を独立判定
-                    if after_alg.co != [0; 8] {
-                        continue;
-                    }
-                    let Some(post_u) = find_post_u(&after_alg) else {
-                        continue;
-                    };
-                    let Some(post_d) = find_post_d(&after_alg) else {
-                        continue;
-                    };
-
-                    let mut combined = Vec::with_capacity(alg_moves.len() + 4);
-                    if let Some(m) = pre_u {
-                        combined.push(m);
-                    }
-                    if let Some(m) = pre_d {
-                        combined.push(m);
-                    }
-                    combined.extend_from_slice(alg_moves);
-                    if let Some(m) = post_u {
-                        combined.push(m);
-                    }
-                    if let Some(m) = post_d {
-                        combined.push(m);
-                    }
-                    return Ok((combined, (*name).to_string()));
+        for (name, rots) in parsed_pbl_algs() {
+            for (alg_moves, alg_cube) in rots {
+                let after_alg = after_pre.multiply(alg_cube);
+                // U / D の post-AUF はコーナーの向きを変えないため co != 0 は即枝刈りし、U 層と D 層を独立判定
+                if after_alg.co != [0; 8] {
+                    continue;
                 }
+                let Some(post_u) = find_post_u(&after_alg) else {
+                    continue;
+                };
+                let Some(post_d) = find_post_d(&after_alg) else {
+                    continue;
+                };
+
+                let mut combined = Vec::with_capacity(alg_moves.len() + 3);
+                if let Some(m) = pre_d {
+                    combined.push(m);
+                }
+                combined.extend_from_slice(alg_moves);
+                if let Some(m) = post_u {
+                    combined.push(m);
+                }
+                if let Some(m) = post_d {
+                    combined.push(m);
+                }
+                return Ok((combined, (*name).to_string()));
             }
         }
     }
@@ -372,8 +394,7 @@ mod tests {
         for seed in 1..=100 {
             let sc = cube::scramble(seed);
             let rc = cube::apply(&RawCube::default(), &sc);
-            let (moves, phases) = solve_ortega(&rc)
-                .unwrap_or_else(|e| panic!("seed {} should be solvable: {}", seed, e));
+            let (moves, phases) = solve_ortega(&rc).expect("seed should be solvable");
             assert_eq!(cube::apply(&rc, &moves), RawCube::default());
             assert!(
                 phases.len() <= 3 && !phases.is_empty(),
@@ -386,6 +407,7 @@ mod tests {
     #[test]
     fn test_first_face_table_reaches_all_5670_states_and_solves_them() {
         let table = first_face_table();
+        assert_eq!(table.len(), 5670);
         let reachable = table.iter().filter(|&&d| d != u8::MAX).count();
         assert_eq!(reachable, 5670);
 
@@ -398,7 +420,10 @@ mod tests {
                 is_first_face_solved(&solved),
                 "seed {seed} failed first face"
             );
-            assert_eq!(moves.len(), table[first_face_key(&rc) as usize] as usize);
+            assert_eq!(
+                moves.len(),
+                table[dense_first_face_idx(first_face_key(&rc))] as usize
+            );
         }
     }
 
@@ -416,5 +441,13 @@ mod tests {
                 name
             );
         }
+    }
+
+    #[test]
+    fn test_ortega_error_branches_on_invalid_cube() {
+        let mut twisted = RawCube::default();
+        twisted.co[0] = 1;
+        assert!(solve_ortega_oll(&twisted).is_err());
+        assert!(solve_pbl(&twisted).is_err());
     }
 }

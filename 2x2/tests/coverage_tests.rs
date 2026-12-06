@@ -425,3 +425,13 @@ fn test_coverage_gap_solver_forward_queue_empty_real() {
     let sol = solver::solve(&cube, 10, true);
     assert!(!sol.found);
 }
+
+#[test]
+fn test_check_corner_parity_duplicate_valid_corner() {
+    use rubiks_cube_2x2::cube::validation::{check_corner_parity, CORNER_STICKERS};
+    let mut cube = Cube::new();
+    for k in 0..3 {
+        cube.stickers[CORNER_STICKERS[1][k]].color = cube.stickers[CORNER_STICKERS[0][k]].color;
+    }
+    assert!(check_corner_parity(&cube).is_err());
+}

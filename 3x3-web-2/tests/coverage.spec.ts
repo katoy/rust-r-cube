@@ -264,6 +264,14 @@ test.describe("E2E Coverage with CDP", () => {
         model.getCellArrowInfo("?".repeat(54));
         model.getErrorIndices("エラー: エッジ 1 の色が不正です");
         model.getErrorIndices("エラー: コーナー 1 の色が不正です");
+        assertEqual(
+          model.getErrorIndices(
+            "スロット 1 のコーナー配色が物理的に不正です。",
+            "2x2",
+          ).length,
+          3,
+        );
+        assertEqual(model.getErrorIndices("未知のエラー", "2x2").length, 0);
         model.getSolvedState("2x2");
         model.getSolvedState("3x3");
         model.getStickerCount("2x2");
@@ -959,14 +967,47 @@ test.describe("E2E Coverage with CDP", () => {
         assertEqual(bmpCoreDim?.width, 50, "BMP CORE width");
         assertEqual(bmpCoreDim?.height, 60, "BMP CORE height");
 
-        // 9. 不明形式 / 短いヘッダ
+        // 9. 不明形式 / 短いヘッダ / 64マーカー超JPEG / 不明WebP fourcc
         const unknownDim = await camera.readImageDimensions(
           makeBlob([1, 2, 3]),
         );
         assertEqual(unknownDim, null);
+        const manyMarkersJpeg: number[] = [0xff, 0xd8];
+        for (let i = 0; i < 1030; i++) {
+          manyMarkersJpeg.push(0xff, 0xe0, 0x00, 0x02);
+        }
+        assertEqual(
+          await camera.readImageDimensions(makeBlob(manyMarkersJpeg)),
+          null,
+        );
+        const unknownWebp = new Array(30).fill(0);
+        unknownWebp[0] = 0x52;
+        unknownWebp[1] = 0x49;
+        unknownWebp[2] = 0x46;
+        unknownWebp[3] = 0x46;
+        unknownWebp[8] = 0x57;
+        unknownWebp[9] = 0x45;
+        unknownWebp[10] = 0x42;
+        unknownWebp[11] = 0x50;
+        unknownWebp[12] = 0x58;
+        assertEqual(
+          await camera.readImageDimensions(makeBlob(unknownWebp)),
+          null,
+        );
 
         // 10. checkImagePixelCount
         await camera.checkImagePixelCount(makeBlob(pngBytes));
+        const zeroPng = [...pngBytes];
+        zeroPng[19] = 0; // width = 0
+        await (async () => {
+          let err: any = null;
+          try {
+            await camera.checkImagePixelCount(makeBlob(zeroPng));
+          } catch (e) {
+            err = e;
+          }
+          assertTrue(!!err, "Zero width PNG should throw");
+        })();
         await (async () => {
           let err: any = null;
           try {
@@ -1024,14 +1065,165 @@ test.describe("E2E Coverage with CDP", () => {
           "",
           "validate2x2Faces should clear error on legal cube",
         );
+        // 2x2 未認識 ('?') を含む場合 (JS L878-880)
+        (camInst as any).faces = {
+          U: "UU?U",
+          R: "RRRR",
+          F: "FFFF",
+          D: "DDDD",
+          L: "LLLL",
+          B: "BBBB",
+        };
+        (camInst as any).validate2x2Faces();
         (camInst as any).cubeType = "3x3";
 
         // holdGuide2x2
         assertEqual(typeof (camInst as any).holdGuide2x2("A"), "string");
         assertEqual(typeof (camInst as any).holdGuide2x2("B"), "string");
 
-        // visibilitychange でのストリーム停止
+        // visibilitychange でのストリーム停止（非表示時・ストリーミング中）
+        const origHiddenDesc = Object.getOwnPropertyDescriptor(
+          document,
+          "hidden",
+        );
+        Object.defineProperty(document, "hidden", {
+          value: true,
+          configurable: true,
+        });
+        (camInst as any).isStreaming = true;
         document.dispatchEvent(new Event("visibilitychange"));
+        (camInst as any).isStreaming = false;
+        if (origHiddenDesc) {
+          Object.defineProperty(document, "hidden", origHiddenDesc);
+        } else {
+          delete (document as any).hidden;
+        }
+
+        // ポインタークリックによる新規 6 頂点追加（normalizeOutlinePoints & updateDetectedLabels）
+        const emptyPngCanvas = document.createElement("canvas");
+        emptyPngCanvas.width = 200;
+        emptyPngCanvas.height = 200;
+        const epCtx = emptyPngCanvas.getContext("2d")!;
+        epCtx.fillStyle = "#00ff00";
+        epCtx.fillRect(0, 0, 200, 200);
+        const clickImg = new Image();
+        await new Promise<void>((resolve) => {
+          clickImg.onload = () => resolve();
+          clickImg.src = emptyPngCanvas.toDataURL("image/png");
+        });
+        const clickDialog = document.getElementById(
+          "camera-editor",
+        ) as HTMLDialogElement | null;
+        if (clickDialog && !clickDialog.open) clickDialog.showModal();
+        (camInst as any).imageA = clickImg;
+        (camInst as any).currentView = "A";
+        (camInst as any).points = [];
+        (camInst as any).centerPoint = undefined;
+        const clickCanvas = (camInst as any).canvas as HTMLCanvasElement;
+        const clickRect = clickCanvas.getBoundingClientRect();
+        const clickCoords = [
+          [20, 20],
+          [80, 10],
+          [140, 40],
+          [130, 110],
+          [70, 140],
+          [15, 90],
+        ];
+        for (const [cx, cy] of clickCoords) {
+          const clientX =
+            clickRect.left + (cx * clickRect.width) / clickCanvas.width;
+          const clientY =
+            clickRect.top + (cy * clickRect.height) / clickCanvas.height;
+          clickCanvas.dispatchEvent(
+            new PointerEvent("pointerdown", {
+              clientX,
+              clientY,
+              button: 0,
+              isPrimary: true,
+              bubbles: true,
+            }),
+          );
+          clickCanvas.dispatchEvent(
+            new PointerEvent("pointerup", {
+              clientX,
+              clientY,
+              button: 0,
+              isPrimary: true,
+              bubbles: true,
+            }),
+          );
+        }
+        if (clickDialog?.open) clickDialog.close();
+
+        // onImageLoaded: requestSeq < latestViewActivationSeq かつ currentView === view (JS L612-614)
+        (camInst as any).latestViewActivationSeq = 999999;
+        (camInst as any).onImageLoaded("A", 1, clickImg, "");
+
+        {
+          // processFile レース / リサイズ異常系 (JS L652-655, L672-674, L693-695, L701-705)
+          const tinyBlob = await new Promise<Blob>((resolve) =>
+            emptyPngCanvas.toBlob((b) => resolve(b!), "image/png"),
+          );
+          const tinyFile = new File([tinyBlob], "tiny.png", {
+            type: "image/png",
+          });
+          const staleP = (camInst as any).processFile(tinyFile, "A");
+          (camInst as any).loadGenerationA++;
+          await staleP;
+
+          const bigCanvas = document.createElement("canvas");
+          bigCanvas.width = 1602;
+          bigCanvas.height = 10;
+          bigCanvas.getContext("2d")?.fillRect(0, 0, 1602, 10);
+          const bigBlob = await new Promise<Blob>((resolve) =>
+            bigCanvas.toBlob((b) => resolve(b!), "image/png"),
+          );
+          const bigFile = new File([bigBlob], "big.png", { type: "image/png" });
+
+          // (1) canvas.getContext("2d") が null の場合 (JS L701-705)
+          const origGetCtx = HTMLCanvasElement.prototype.getContext;
+          HTMLCanvasElement.prototype.getContext = (() => null) as any;
+          await (camInst as any).processFile(bigFile, "A");
+          HTMLCanvasElement.prototype.getContext = origGetCtx;
+
+          // (2) resizedImage.onerror (JS L693-695)
+          const origToBlob = HTMLCanvasElement.prototype.toBlob;
+          HTMLCanvasElement.prototype.toBlob = function (
+            cb: any,
+            ...rest: any[]
+          ) {
+            if (this.width <= 1600 && this.height < 20) {
+              cb(new Blob([1, 2, 3], { type: "image/jpeg" }));
+              return;
+            }
+            return origToBlob.call(this, cb, ...rest);
+          };
+          await (camInst as any).processFile(bigFile, "A");
+
+          // (3) toBlob 完了時に generation が変わっていた場合 (JS L672-674)
+          HTMLCanvasElement.prototype.toBlob = function (
+            cb: any,
+            ...rest: any[]
+          ) {
+            (camInst as any).loadGenerationA++;
+            return origToBlob.call(this, cb, ...rest);
+          };
+          await (camInst as any).processFile(bigFile, "A");
+          HTMLCanvasElement.prototype.toBlob = origToBlob;
+
+          // extract: View A 読取後に imageB が存在し capturedFaces < 6 のとき View B へ自動切替 (JS L863-864)
+          (camInst as any).imageA = clickImg;
+          (camInst as any).imageB = clickImg;
+          (camInst as any).currentView = "A";
+          (camInst as any).capturedFaces = new Set();
+          (camInst as any).points = clickCoords.map(([x, y]) => ({ x, y }));
+          (camInst as any).centerPoint = { x: 75, y: 75 };
+          try {
+            (camInst as any).extract();
+          } catch {
+            // 読み取り途中の検証例外を無視
+          }
+        }
 
         // pointercancel での pointer capture 解除 (150-151行)
         const camCanvas = (camInst as any).canvas as HTMLCanvasElement;
@@ -2793,18 +2985,76 @@ test.describe("E2E Coverage with CDP", () => {
           });
         }
 
-        // 6. video.play 直後にダイアログが閉じた場合 (854-862行)
+        // 6. video.play 正常完了 → track ended → captureLiveFrame null ctx / null blob → close
         const origPlay = HTMLVideoElement.prototype.play;
+        const videoDom = document.getElementById(
+          "camera-video",
+        ) as HTMLVideoElement | null;
         try {
-          const mockStream = { getTracks: () => [{ stop: () => {} }] };
+          if (videoDom) {
+            let storedSrc: any = null;
+            Object.defineProperty(videoDom, "srcObject", {
+              get: () => storedSrc,
+              set: (v) => {
+                storedSrc = v;
+              },
+              configurable: true,
+            });
+            Object.defineProperty(videoDom, "videoWidth", {
+              value: 640,
+              configurable: true,
+            });
+            Object.defineProperty(videoDom, "videoHeight", {
+              value: 480,
+              configurable: true,
+            });
+          }
+          const fakeTrack: any = Object.assign(new EventTarget(), {
+            stop: () => {},
+          });
+          const mockStream = {
+            getTracks: () => [fakeTrack],
+            getVideoTracks: () => [fakeTrack],
+          };
           Object.defineProperty(navigator, "mediaDevices", {
-            value: { getUserMedia: () => Promise.resolve(mockStream) },
+            value: {
+              getUserMedia: () => Promise.resolve(mockStream),
+            },
             configurable: true,
           });
-          HTMLVideoElement.prototype.play = function () {
+          const setPlay = (fn: () => Promise<void>) => {
+            HTMLVideoElement.prototype.play = fn;
+            if (videoDom) (videoDom as any).play = fn;
+          };
+          setPlay(() => Promise.resolve());
+          (cam as any).isStartingStream = false;
+          if (d) d.open = true;
+          await cam.startLiveStream();
+
+          // ended イベントによるストリーム中断 (JS L1156-1158: stopLiveStream 前に発火)
+          fakeTrack.dispatchEvent(new Event("ended"));
+
+          // 再起動してから captureLiveFrame: getContext null (JS L1231-1233) & toBlob null (JS L1241-1243)
+          (cam as any).isStartingStream = false;
+          await cam.startLiveStream();
+
+          const origGetCtx = HTMLCanvasElement.prototype.getContext;
+          HTMLCanvasElement.prototype.getContext = (() => null) as any;
+          cam.captureLiveFrame();
+          HTMLCanvasElement.prototype.getContext = origGetCtx;
+
+          const origToBlob = HTMLCanvasElement.prototype.toBlob;
+          HTMLCanvasElement.prototype.toBlob = function (cb: any) {
+            cb(null);
+          };
+          cam.captureLiveFrame();
+          HTMLCanvasElement.prototype.toBlob = origToBlob;
+
+          // 6b. video.play 直後にダイアログが閉じた場合 (JS L1165-1173)
+          setPlay(() => {
             if (d) d.open = false;
             return Promise.resolve();
-          };
+          });
           (cam as any).isStartingStream = false;
           if (d) d.open = true;
           await cam.startLiveStream();
@@ -2812,9 +3062,15 @@ test.describe("E2E Coverage with CDP", () => {
           // ストリーム再生中断例外を想定
         }
 
-        // 7. video.play で例外発生 (873-885行)
+        // 7. video.play で例外発生 (JS L1193-1194)
         try {
-          const mockStream = { getTracks: () => [{ stop: () => {} }] };
+          const fakeTrack: any = Object.assign(new EventTarget(), {
+            stop: () => {},
+          });
+          const mockStream = {
+            getTracks: () => [fakeTrack],
+            getVideoTracks: () => [fakeTrack],
+          };
           Object.defineProperty(navigator, "mediaDevices", {
             value: {
               getUserMedia: (constraints: any) => {
@@ -2829,15 +3085,21 @@ test.describe("E2E Coverage with CDP", () => {
             },
             configurable: true,
           });
-          HTMLVideoElement.prototype.play = function () {
-            return Promise.reject(new Error("play error"));
-          };
+          const failPlay = () => Promise.reject(new Error("play error"));
+          HTMLVideoElement.prototype.play = failPlay;
+          if (videoDom) (videoDom as any).play = failPlay;
           (cam as any).isStartingStream = false;
           if (d) d.open = true;
           await cam.startLiveStream();
         } catch {
         } finally {
           HTMLVideoElement.prototype.play = origPlay;
+          if (videoDom) {
+            delete (videoDom as any).play;
+            delete (videoDom as any).srcObject;
+            delete (videoDom as any).videoWidth;
+            delete (videoDom as any).videoHeight;
+          }
           Object.defineProperty(navigator, "mediaDevices", {
             value: origMedia,
             configurable: true,
@@ -3324,8 +3586,240 @@ test.describe("E2E Coverage with CDP", () => {
           throw new Error("leftHandled should be boolean");
         }
 
+        // 15. scene.ts: centerLabels[0].userData.rotation 未設定分岐 (fallback で scene が破棄される前に実行)
+        const activeScene = dbg.getScene();
+        if (activeScene && activeScene.centerLabels?.[0]?.userData) {
+          delete activeScene.centerLabels[0].userData.rotation;
+          activeScene.updateCenterLabels();
+        }
+
         // fallback (240-248行)
         dbg.fallback();
+
+        // 16. presets-controller.ts: initializePresets try/catch (2x2 & 3x3)
+        const presetBtns = document.getElementById("preset-buttons");
+        if (presetBtns) {
+          const origAppend = presetBtns.append.bind(presetBtns);
+          presetBtns.append = () => {
+            throw new Error("forced append failure");
+          };
+          dbg.store.setCubeType("3x3");
+          await dbg.initializePresets();
+          dbg.store.setCubeType("2x2");
+          await dbg.initializePresets();
+          presetBtns.append = origAppend;
+          dbg.store.setCubeType("3x3");
+          await dbg.initializePresets();
+        }
+
+        // 17. main.ts: solver note, updateCubeTypeUI prevValue / invalid, 2x2 paths, file checks
+        const algoSel = document.getElementById(
+          "solver-algorithm",
+        ) as HTMLSelectElement | null;
+        if (algoSel) {
+          // 3x3 notes + prevValue 維持 (thistlethwaite -> force UI rebuild)
+          dbg.store.setCubeType("3x3");
+          for (const v of ["thistlethwaite", "korf"]) {
+            algoSel.value = v;
+            algoSel.onchange?.(new Event("change") as any);
+          }
+          const badOpt = document.createElement("option");
+          badOpt.value = "unknown-algo";
+          algoSel.append(badOpt);
+          algoSel.value = "unknown-algo";
+          algoSel.onchange?.(new Event("change") as any);
+          badOpt.remove();
+
+          // 2x2 UI 切替 + applyAlgorithm("R") in 2x2 + prevValue 維持 (148, 168, 177-178, 823-828行)
+          // 1) 3x3 -> 2x2: prevValue === "ortega" 維持 (JS L148)
+          document.getElementById("cube-type-3x3")?.click();
+          const tmpOrtega = document.createElement("option");
+          tmpOrtega.value = "ortega";
+          algoSel.append(tmpOrtega);
+          algoSel.value = "ortega";
+          document.getElementById("cube-type-2x2")?.click();
+          tmpOrtega.remove();
+
+          // 2x2 状態で scramble / applyAlgorithm("R") / replace(2x2)
+          document.getElementById("scramble")?.click();
+          dbg.replace("UUUURRRRFFFFDDDDLLLLBBBB", true);
+          await dbg.applyAlgorithm("R");
+
+          for (const v of ["ortega", "optimal"]) {
+            algoSel.value = v;
+            algoSel.onchange?.(new Event("change") as any);
+          }
+          const bad2x2Opt = document.createElement("option");
+          bad2x2Opt.value = "unknown-2x2";
+          algoSel.append(bad2x2Opt);
+          algoSel.value = "unknown-2x2";
+          algoSel.onchange?.(new Event("change") as any);
+          bad2x2Opt.remove();
+
+          // 2) 2x2 -> 3x3: prevValue === "thistlethwaite" 維持 (JS L168)
+          const tmpTh = document.createElement("option");
+          tmpTh.value = "thistlethwaite";
+          algoSel.append(tmpTh);
+          algoSel.value = "thistlethwaite";
+          document.getElementById("cube-type-3x3")?.click();
+          tmpTh.remove();
+
+          // 3) selectedIndex === -1 フォールバック (JS L177-178):
+          // option[value="lbl"] を一時追加し、未選択状態にしてから 2x2 へ切替
+          const tmpLbl = document.createElement("option");
+          tmpLbl.value = "lbl";
+          algoSel.append(tmpLbl);
+          algoSel.selectedIndex = -1;
+          document.getElementById("cube-type-2x2")?.click();
+          tmpLbl.remove();
+          document.getElementById("cube-type-3x3")?.click();
+
+          localStorage.setItem(
+            "cube-studio-v1",
+            JSON.stringify({
+              version: 1,
+              cubeType: "2x2",
+              state: "UUUURRRRFFFFDDDDLLLLBBBB",
+              solverAlgorithm: "ortega",
+            }),
+          );
+          dbg.setMainReady(true);
+          await dbg.start();
+          document.getElementById("cube-type-3x3")?.click();
+        }
+
+        // 18. main.ts: ensureSolverReady catch, solve cancelled/timeout/finally-cancel, openModal guards
+        const sClient = dbg.getSolver();
+        if (sClient) {
+          const origReady = sClient.ready;
+          const origWait = sClient.waitForReady;
+          sClient.ready = false;
+          sClient.waitForReady = () => Promise.reject(new Error("init fail"));
+          await dbg.solve();
+          sClient.ready = origReady;
+          sClient.waitForReady = origWait;
+          dbg.setEngineError(false);
+
+          const origSolveFn = sClient.solve;
+          sClient.solve = () => Promise.reject(new Error("cancelled"));
+          await dbg.solve();
+          sClient.solve = () => Promise.reject(new Error("探索時間の上限"));
+          await dbg.solve();
+          // revision mismatch during solve triggers finally appState.isSolving() cancel
+          const SOLVED_ST =
+            "UUUUUUUUURRRRRRRRRFFFFFFFFFDDDDDDDDDLLLLLLLLLBBBBBBBBB";
+          sClient.solve = async () => {
+            dbg.store.replace(SOLVED_ST, false);
+            return {
+              state: SOLVED_ST,
+              moves: [],
+              states: [SOLVED_ST],
+              elapsed_ms: 1,
+              nodes: 1,
+              algorithm: "kociemba",
+              phases: [],
+            };
+          };
+          await dbg.solve();
+          sClient.solve = origSolveFn;
+
+          // SolverClient status error callback (isInitError = true)
+          const origConfirm = window.confirm;
+          window.confirm = () => false;
+          (sClient as any).status?.("error", "forced init error", true);
+          window.confirm = origConfirm;
+          dbg.setEngineError(false);
+        }
+
+        // openModal during solving & during revision change (onclick 直接呼び出しで disabled ボタン制限を回避)
+        dbg.setSolving(true);
+        (document.getElementById("edit-colors") as any)?.onclick?.(
+          new MouseEvent("click"),
+        );
+        dbg.setSolving(false);
+
+        dbg.resetInstances();
+        (document.getElementById("edit-colors") as any)?.onclick?.(
+          new MouseEvent("click"),
+        );
+        dbg.store.replace(
+          "UUUUUUUUURRRRRRRRRFFFFFFFFFDDDDDDDDDLLLLLLLLLBBBBBBBBB",
+          false,
+        );
+        await new Promise((r) => setTimeout(r, 80));
+        (
+          document.getElementById("editor") as HTMLDialogElement | null
+        )?.close();
+
+        // File upload guards: solving, > 64KB, valid 2x2 JSON
+        const fileEl = document.getElementById(
+          "file",
+        ) as HTMLInputElement | null;
+        if (fileEl) {
+          const dtSolving = new DataTransfer();
+          dtSolving.items.add(
+            new File(["{}"], "small.json", { type: "application/json" }),
+          );
+          fileEl.files = dtSolving.files;
+          dbg.setSolving(true);
+          await fileEl.onchange?.(new Event("change") as any);
+          dbg.setSolving(false);
+
+          const dtBig = new DataTransfer();
+          dtBig.items.add(
+            new File([new Uint8Array(70000)], "big.json", {
+              type: "application/json",
+            }),
+          );
+          fileEl.files = dtBig.files;
+          await fileEl.onchange?.(new Event("change") as any);
+
+          const dt2x2 = new DataTransfer();
+          dt2x2.items.add(
+            new File(
+              [
+                JSON.stringify({
+                  version: 1,
+                  state: "UUUURRRRFFFFDDDDLLLLBBBB",
+                }),
+              ],
+              "2x2.json",
+              { type: "application/json" },
+            ),
+          );
+          fileEl.files = dt2x2.files;
+          await fileEl.onchange?.(new Event("change") as any);
+        }
+
+        // URL parameter variants inside start()
+        const origHref = window.location.href;
+        for (const qs of [
+          `?centers=invalid&state=${"U".repeat(54)}`,
+          "?type=2x2&state=UUUURRRRFFFFDDDDLLLLBBBB",
+          "?type=2x2&alg=R&solver=cfop",
+          "?type=3x3&alg=INVALID",
+        ]) {
+          window.history.replaceState(null, "", qs);
+          dbg.setMainReady(true);
+          await dbg.start();
+        }
+        window.history.replaceState(null, "", origHref);
+      });
+
+      // JS カバレッジ（1回目ナビゲーション分）を先に回収
+      // @ts-ignore
+      const cov1 = await page.coverage.stopJSCoverage();
+
+      // 2回目ナビゲーションで preloadWasmModule() の compileStreaming 失敗キャッチ (JS L1083-1084) を踏む
+      // @ts-ignore
+      await page.coverage.startJSCoverage({ resetOnNavigation: false });
+      await page.addInitScript(() => {
+        (WebAssembly as any).compileStreaming = () =>
+          Promise.reject(new Error("forced compileStreaming fail"));
+      });
+      await page.goto("http://127.0.0.1:5173/");
+      await expect(page.locator("#engine-status")).toContainText("READY", {
+        timeout: 10000,
       });
 
       // WASM 操作ログ
@@ -3336,9 +3830,10 @@ test.describe("E2E Coverage with CDP", () => {
         "e2e-camera (upload, detect, drag, capture, apply)",
       ];
 
-      // JS カバレッジを停止・取得
+      // JS カバレッジ（2回目ナビゲーション分）を取得・統合
       // @ts-ignore
-      const coverage = await page.coverage.stopJSCoverage();
+      const cov2 = await page.coverage.stopJSCoverage();
+      const coverage = [...cov1, ...cov2];
       if (!fs.existsSync(COVERAGE_DIR)) {
         fs.mkdirSync(COVERAGE_DIR, { recursive: true });
       }

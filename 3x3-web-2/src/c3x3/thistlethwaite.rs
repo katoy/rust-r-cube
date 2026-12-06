@@ -37,6 +37,8 @@ struct G3Table {
     edge_id: [u8; 256],
     edge_move: [[u8; 10]; 70],
     dist: Box<[u8; 29400]>,
+    g3_cp_id: Box<[u8; 40320]>,
+    g4_cp_sp_dist: Box<[u8; 2304]>,
 }
 
 fn g3_table() -> &'static G3Table {
@@ -49,7 +51,8 @@ fn g3_table() -> &'static G3Table {
         });
 
         // 1. H = <U2, R2, F2, D2, L2, B2> による 40320 個のコーナー置換の 420 右コセット H*c 分割
-        let mut cp_coset = Box::new([u16::MAX; 40320]);
+        let mut cp_coset: Box<[u16; 40320]> =
+            vec![u16::MAX; 40320].into_boxed_slice().try_into().unwrap();
         let mut coset_repr = [0u16; 420];
         let mut num_cosets = 0usize;
         let mut q_cp = VecDeque::with_capacity(96);
@@ -87,7 +90,8 @@ fn g3_table() -> &'static G3Table {
         }
         assert_eq!(num_cosets, 420, "G3 corner cosets must be 420");
 
-        let mut coset_move = Box::new([[0u16; 10]; 420]);
+        let mut coset_move: Box<[[u16; 10]; 420]> =
+            vec![[0u16; 10]; 420].into_boxed_slice().try_into().unwrap();
         for (cid, &repr) in coset_repr.iter().enumerate() {
             for k in 0..10 {
                 coset_move[cid][k] = cp_coset[mt.cp[repr as usize][k] as usize];
@@ -127,7 +131,7 @@ fn g3_table() -> &'static G3Table {
         }
 
         // 3. 420 * 70 = 29,400 状態の厳密最短距離 BFS（G2 -> G3）
-        let mut dist = Box::new([255u8; 29400]);
+        let mut dist: Box<[u8; 29400]> = vec![255u8; 29400].into_boxed_slice().try_into().unwrap();
         dist[0] = 0;
         let mut q = VecDeque::with_capacity(29400);
         q.push_back((0u16, 0u8));
@@ -147,12 +151,49 @@ fn g3_table() -> &'static G3Table {
         }
         assert_eq!(visited, 29400, "G2->G3 coset BFS incomplete");
 
+        // 4. Phase 4 (G3 -> G4) 用の 6 手厳密距離テーブル（96 G3 コーナー × 24 E スライス = 2,304 状態）
+        let mut g3_cp_id: Box<[u8; 40320]> =
+            vec![255u8; 40320].into_boxed_slice().try_into().unwrap();
+        let mut g3_cp_list = [0u16; 96];
+        let mut next_g3_id = 0usize;
+        for (cp, &cid) in cp_coset.iter().enumerate() {
+            if cid == 0 {
+                g3_cp_id[cp] = next_g3_id as u8;
+                g3_cp_list[next_g3_id] = cp as u16;
+                next_g3_id += 1;
+            }
+        }
+        assert_eq!(next_g3_id, 96, "G3 corner subgroup size must be 96");
+        assert_eq!(g3_cp_id[0], 0);
+
+        let mut g4_cp_sp_dist: Box<[u8; 2304]> =
+            vec![255u8; 2304].into_boxed_slice().try_into().unwrap();
+        g4_cp_sp_dist[0] = 0;
+        let mut q4 = VecDeque::with_capacity(1152);
+        q4.push_back((0u8, 0u8));
+        while let Some((cp_id, sp)) = q4.pop_front() {
+            let d = g4_cp_sp_dist[cp_id as usize * 24 + sp as usize];
+            let cp = g3_cp_list[cp_id as usize] as usize;
+            for &p2_idx in &G3_P2_INDICES {
+                let ncp = mt.cp[cp][p2_idx] as usize;
+                let ncp_id = g3_cp_id[ncp];
+                let nsp = mt.slice_p[sp as usize][p2_idx] as u8;
+                let nidx = ncp_id as usize * 24 + nsp as usize;
+                if g4_cp_sp_dist[nidx] == 255 {
+                    g4_cp_sp_dist[nidx] = d + 1;
+                    q4.push_back((ncp_id, nsp));
+                }
+            }
+        }
+
         G3Table {
             cp_coset,
             coset_move,
             edge_id,
             edge_move,
             dist,
+            g3_cp_id,
+            g4_cp_sp_dist,
         }
     })
 }
@@ -184,7 +225,11 @@ pub struct ThistlethwaiteSearch {
 impl ThistlethwaiteSearch {
     pub fn new(budget_ms: u32) -> Self {
         let b = budget_ms as u128;
-        let main_b = (b * 7 / 10).min(b.saturating_sub(50));
+        let main_b = if b > 100 {
+            (b * 7 / 10).min(b - 50)
+        } else {
+            b * 7 / 10
+        };
         Self {
             start: Instant::now(),
             budget_ms: b,
@@ -250,9 +295,7 @@ impl ThistlethwaiteSearch {
             Err(_) => return self.fallback_solve(&current, all_phases, 4),
         };
         let current = apply(&current, &p4);
-        if current != RawCube::default() {
-            return Err("Thistlethwaite解法の検証に失敗しました。".to_string());
-        }
+        verify_thistle_solved(&current)?;
         all_phases.push(ThistlePhase {
             name: "Phase 4 (G3→G4: 最終解決)",
             moves: p4,
@@ -330,25 +373,17 @@ impl ThistlethwaiteSearch {
             if self.exhausted() {
                 return Err("Phase 1の探索に失敗しました。".into());
             }
-            let mut stepped = false;
-            for (m, &nf_u16) in mt.flip[flip].iter().enumerate() {
-                let face = m / 3;
-                if face == last_face {
-                    continue;
-                }
-                let nf = nf_u16 as usize;
-                if dist[nf] < cur_d {
-                    path.push(m);
-                    flip = nf;
-                    cur_d = dist[nf];
-                    last_face = face;
-                    stepped = true;
-                    break;
-                }
-            }
-            if !stepped {
-                return Err("Phase 1の探索に失敗しました。".into());
-            }
+            let (m, nf, nd) = mt.flip[flip]
+                .iter()
+                .enumerate()
+                .filter(|(m, _)| m / 3 != last_face)
+                .map(|(m, &nf)| (m, nf as usize, dist[nf as usize]))
+                .find(|&(_, _, nd)| nd < cur_d)
+                .expect("g1_eo_dist guarantees a strictly closer move");
+            path.push(m);
+            flip = nf;
+            cur_d = nd;
+            last_face = m / 3;
         }
         Ok(path)
     }
@@ -494,28 +529,23 @@ impl ThistlethwaiteSearch {
             if self.exhausted() {
                 return Err("Phase 3の探索に失敗しました。".into());
             }
-            let mut stepped = false;
-            for (k, &m) in PHASE2_MOVES.iter().enumerate() {
-                let face = m / 3;
-                if face == last_face {
-                    continue;
-                }
-                let ncid = g3.coset_move[cid as usize][k];
-                let neid = g3.edge_move[eid as usize][k];
-                let nd = g3.dist[ncid as usize * 70 + neid as usize];
-                if nd < cur_d {
-                    path.push(m);
-                    cid = ncid;
-                    eid = neid;
-                    cur_d = nd;
-                    last_face = face;
-                    stepped = true;
-                    break;
-                }
-            }
-            if !stepped {
-                return Err("Phase 3の探索に失敗しました。".into());
-            }
+            let (m, ncid, neid, nd) = PHASE2_MOVES
+                .iter()
+                .enumerate()
+                .filter(|&(_, &m)| m / 3 != last_face)
+                .map(|(k, &m)| {
+                    let ncid = g3.coset_move[cid as usize][k];
+                    let neid = g3.edge_move[eid as usize][k];
+                    let nd = g3.dist[ncid as usize * 70 + neid as usize];
+                    (m, ncid, neid, nd)
+                })
+                .find(|&(_, _, _, nd)| nd < cur_d)
+                .expect("G2->G3 coset BFS guarantees a strictly closer move");
+            path.push(m);
+            cid = ncid;
+            eid = neid;
+            cur_d = nd;
+            last_face = m / 3;
         }
         Ok(path)
     }
@@ -533,11 +563,17 @@ impl ThistlethwaiteSearch {
         let sp = cube.get_slice_p() as usize;
         let mt = MoveTable::get();
         let pt = PruningTable::get();
-        let start_d = pt.get_cp_slice(cp, sp).max(pt.get_ep8_slice(ep, sp)).max(1);
+        let g3 = g3_table();
+        let g4_h = g3.g4_cp_sp_dist[g3.g3_cp_id[cp] as usize * 24 + sp];
+        let start_d = pt
+            .get_cp_slice(cp, sp)
+            .max(pt.get_ep8_slice(ep, sp))
+            .max(g4_h)
+            .max(1);
 
         for depth in start_d..=15 {
             let mut path = Vec::with_capacity(depth as usize);
-            if self.search_g4_coords(mt, pt, cp, ep, sp, depth, 99, &mut path) {
+            if self.search_g4_coords(mt, pt, g3, cp, ep, sp, depth, 99, &mut path) {
                 return Ok(path);
             }
             if self.exhausted() {
@@ -552,6 +588,7 @@ impl ThistlethwaiteSearch {
         &mut self,
         mt: &MoveTable,
         pt: &PruningTable,
+        g3: &G3Table,
         cp: usize,
         ep: usize,
         sp: usize,
@@ -585,7 +622,9 @@ impl ThistlethwaiteSearch {
                     continue;
                 }
             } else {
-                if pt.get_cp_slice(ncp, nsp) > next_depth {
+                if g3.g4_cp_sp_dist[g3.g3_cp_id[ncp] as usize * 24 + nsp] > next_depth
+                    || pt.get_cp_slice(ncp, nsp) > next_depth
+                {
                     continue;
                 }
                 nep = mt.ep8[ep][p2_idx] as usize;
@@ -594,7 +633,7 @@ impl ThistlethwaiteSearch {
                 }
             }
             path.push(m);
-            if self.search_g4_coords(mt, pt, ncp, nep, nsp, next_depth, face, path) {
+            if self.search_g4_coords(mt, pt, g3, ncp, nep, nsp, next_depth, face, path) {
                 return true;
             }
             path.pop();
@@ -604,6 +643,13 @@ impl ThistlethwaiteSearch {
         }
         false
     }
+}
+
+fn verify_thistle_solved(c: &RawCube) -> Result<(), String> {
+    if *c != RawCube::default() {
+        return Err("Thistlethwaite解法の検証に失敗しました。".to_string());
+    }
+    Ok(())
 }
 
 fn redundant(face: usize, last: usize) -> bool {
@@ -720,9 +766,7 @@ mod tests {
         for seed in 1..=20 {
             let cube = apply(&RawCube::default(), &scramble(seed));
             let mut th = ThistlethwaiteSearch::new(3000);
-            let res = th
-                .solve(&cube)
-                .unwrap_or_else(|e| panic!("seed {seed} failed: {e}"));
+            let res = th.solve(&cube).expect("seed should solve");
             assert_eq!(res.phases.len(), 4, "seed {seed} phases != 4");
             for p in &res.phases {
                 assert!(
@@ -791,5 +835,68 @@ mod tests {
         th_p4.timed_out = true;
         let res_p4 = th_p4.solve(&g3_cube).unwrap();
         assert_eq!(apply(&g3_cube, &res_p4.moves), RawCube::default());
+    }
+
+    #[test]
+    fn test_thistlethwaite_error_and_timeout_paths() {
+        use crate::coord::Edge;
+        assert!(verify_thistle_solved(&RawCube::default()).is_ok());
+        assert!(verify_thistle_solved(move_cube_18(0)).is_err());
+
+        // fallback_solve with solved cube (empty moves -> L343) and phase_num == 1 (L336)
+        let mut th = ThistlethwaiteSearch::new(10_000);
+        let res_empty = th
+            .fallback_solve(&RawCube::default(), Vec::new(), 1)
+            .unwrap();
+        assert!(res_empty.moves.is_empty());
+        let res_p1 = th
+            .fallback_solve(&apply(&RawCube::default(), &[0]), Vec::new(), 1)
+            .unwrap();
+        assert_eq!(res_p1.phases[0].name, "Phase 1以降 Kociemba フォールバック");
+
+        // Phase 1 loop exhaustion (exhausted() returns false at nodes=4095, true at 4096)
+        let p1_cube = apply(&RawCube::default(), &parse_moves("F").unwrap());
+        let mut th_p1 = ThistlethwaiteSearch::new(1);
+        th_p1.main_budget_ms = 0;
+        th_p1.nodes = 4095;
+        assert!(th_p1.solve_phase1(&p1_cube).is_err());
+
+        // Phase 2 loop/search exhaustion (L430, L433, L449, L475)
+        let g1_cube = apply(&RawCube::default(), &parse_moves("R U R' U'").unwrap());
+        let mut th_p2_direct = ThistlethwaiteSearch::new(1);
+        th_p2_direct.main_budget_ms = 0;
+        th_p2_direct.nodes = 4095;
+        assert!(th_p2_direct.solve_phase2(&g1_cube).is_err());
+
+        let mut th_p2_child = ThistlethwaiteSearch::new(1);
+        th_p2_child.main_budget_ms = 0;
+        th_p2_child.nodes = 4094;
+        assert!(th_p2_child.solve_phase2(&g1_cube).is_err());
+
+        // Phase 3 invalid eid >= 70, loop exhaustion, and !stepped (impossible parity in G2)
+        let mut bad_eid_cube = RawCube::default();
+        for slot in bad_eid_cube.ep.iter_mut().take(8) {
+            *slot = Edge::UR;
+        }
+        let mut th_p3 = ThistlethwaiteSearch::new(10_000);
+        assert!(th_p3.solve_phase3(&bad_eid_cube).is_err());
+
+        let g2_cube = apply(&RawCube::default(), &parse_moves("U D R2 L2").unwrap());
+        let mut th_p3_ex = ThistlethwaiteSearch::new(1);
+        th_p3_ex.main_budget_ms = 0;
+        th_p3_ex.nodes = 4095;
+        assert!(th_p3_ex.solve_phase3(&g2_cube).is_err());
+
+        // Phase 4 loop/search exhaustion (L595, L598, L616, L656)
+        let g3_cube = apply(&RawCube::default(), &parse_moves("U2 R2 F2").unwrap());
+        let mut th_p4_direct = ThistlethwaiteSearch::new(1);
+        th_p4_direct.main_budget_ms = 0;
+        th_p4_direct.nodes = 4095;
+        assert!(th_p4_direct.solve_phase4(&g3_cube).is_err());
+
+        let mut th_p4_child = ThistlethwaiteSearch::new(1);
+        th_p4_child.main_budget_ms = 0;
+        th_p4_child.nodes = 4094;
+        assert!(th_p4_child.solve_phase4(&g3_cube).is_err());
     }
 }

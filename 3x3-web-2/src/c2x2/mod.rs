@@ -21,9 +21,7 @@ pub fn verify_solution(
     let is_solved = if include_orientation {
         result_cube == coord::RawCube::default()
     } else {
-        search::get_all_orientations()
-            .iter()
-            .any(|rot| rot.multiply(&result_cube) == coord::RawCube::default())
+        search::is_solved_any_orientation(&result_cube)
     };
 
     if !is_solved {
@@ -45,9 +43,7 @@ pub fn solve(
     let is_already_solved = if include_orientation {
         rc == coord::RawCube::default()
     } else {
-        search::get_all_orientations()
-            .iter()
-            .any(|rot| rot.multiply(&rc) == coord::RawCube::default())
+        search::is_solved_any_orientation(&rc)
     };
 
     if !is_already_solved && budget_ms == 0 {
@@ -74,16 +70,7 @@ pub fn solve(
             if include_orientation {
                 rc
             } else {
-                search::get_all_orientations()
-                    .iter()
-                    .find(|rot| {
-                        let oriented = rot.multiply(&rc);
-                        oriented.cp[coord::Corner::DBL as usize] == coord::Corner::DBL
-                            && oriented.co[coord::Corner::DBL as usize] == 0
-                    })
-                    .copied()
-                    .unwrap_or_default()
-                    .multiply(&rc)
+                search::orient_fix_dbl(&rc)
             }
         };
         match norm_algo {
@@ -97,19 +84,13 @@ pub fn solve(
             }
             _ => {
                 let mut searcher = search::Search::new().with_budget(budget_ms);
-                let m = searcher.solve(&rc, include_orientation).ok_or_else(|| {
-                    if searcher.timed_out {
-                        "探索時間の上限に達しました。".to_string()
-                    } else {
-                        "解法が見つかりませんでした。".to_string()
-                    }
-                })?;
+                let (m, nodes) = run_optimal_search(&rc, include_orientation, &mut searcher)?;
                 let p = vec![PhaseInfo {
                     name: "Optimal 最短探索 (IDA*)".to_string(),
                     start: 0,
                     end: m.len(),
                 }];
-                (m, p, "optimal".to_string(), searcher.nodes)
+                (m, p, "optimal".to_string(), nodes)
             }
         }
     };
@@ -126,7 +107,7 @@ pub fn solve(
         current_cube = cube::apply(&current_cube, &[*m]);
         states.push(cube::facelets(&current_cube));
     }
-    let final_state = states.last().cloned().unwrap_or_else(|| state.to_owned());
+    let final_state = states.last().expect("states has initial state").clone();
 
     Ok(ResultData {
         state: final_state,
@@ -150,9 +131,7 @@ pub fn is_solved(state: &str, include_orientation: bool) -> Result<bool, String>
     if include_orientation {
         Ok(rc == coord::RawCube::default())
     } else {
-        Ok(search::get_all_orientations()
-            .iter()
-            .any(|rot| rot.multiply(&rc) == coord::RawCube::default()))
+        Ok(search::is_solved_any_orientation(&rc))
     }
 }
 
@@ -168,7 +147,7 @@ pub fn apply_moves_core(state: &str, moves_str: &str) -> Result<ResultData, Stri
         current_cube = cube::apply(&current_cube, &[*m]);
         states.push(cube::facelets(&current_cube));
     }
-    let final_state = states.last().cloned().unwrap_or_else(|| state.to_owned());
+    let final_state = states.last().expect("states has initial state").clone();
 
     Ok(ResultData {
         state: final_state,
@@ -179,4 +158,47 @@ pub fn apply_moves_core(state: &str, moves_str: &str) -> Result<ResultData, Stri
         algorithm: "apply".to_string(),
         phases: Vec::new(),
     })
+}
+
+fn run_optimal_search(
+    rc: &coord::RawCube,
+    include_orientation: bool,
+    searcher: &mut search::Search,
+) -> Result<(Vec<usize>, u64), String> {
+    let m = searcher.solve(rc, include_orientation).ok_or_else(|| {
+        if searcher.timed_out {
+            "探索時間の上限に達しました。".to_string()
+        } else {
+            "解法が見つかりませんでした。".to_string()
+        }
+    })?;
+    Ok((m, searcher.nodes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_c2x2_verify_orient_and_optimal_error_paths() {
+        let sc = cube::scramble(7);
+        let rc = cube::apply(&coord::RawCube::default(), &sc);
+        let scrambled_state = cube::facelets(&rc);
+
+        // verify_solution failure branch
+        assert!(verify_solution(&rc, &[], true).is_err());
+
+        // orient_fix_dbl branch via LBL / Ortega with include_orientation = false
+        let res_lbl = solve(&scrambled_state, 5000, false, "lbl").expect("lbl solve failed");
+        assert!(!res_lbl.moves.is_empty());
+
+        let mut searcher_timeout = search::Search::new().with_budget(0);
+        let err_to = run_optimal_search(&rc, true, &mut searcher_timeout).unwrap_err();
+        assert!(err_to.contains("探索時間の上限"));
+
+        let mut searcher_nodes = search::Search::new();
+        searcher_nodes.max_nodes = 0;
+        let err_none = run_optimal_search(&rc, true, &mut searcher_nodes).unwrap_err();
+        assert!(err_none.contains("解法が見つかりませんでした"));
+    }
 }

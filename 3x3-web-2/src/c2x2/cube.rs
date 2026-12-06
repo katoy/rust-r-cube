@@ -154,3 +154,36 @@ pub fn scramble(seed: u32) -> Vec<usize> {
     }
     moves
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_state_and_moves_error_branches() {
+        // len != 24
+        assert!(parse_state("UUUU").is_err());
+
+        // 同じコーナーピースが重複する盤面 (色数各4枚は維持しつつ、スロット0と1がどちらも UFR になるよう配置)
+        let mut chars: Vec<char> = "UUUURRRRFFFFDDDDLLLLBBBB".chars().collect();
+        chars[5] = 'L';
+        chars[8] = 'R';
+        chars[17] = 'F';
+        let dup_state: String = chars.into_iter().collect();
+        assert_eq!(
+            parse_state(&dup_state).unwrap_err(),
+            "同じコーナーピースが複数あります。"
+        );
+
+        // 色枚数は各4枚で正しいが、コーナー配色が物理的に不正な盤面 (U/D が隣接した無効コーナー)
+        assert!(parse_state("UUDDRRRRFFFFUUDDLLLLBBBB").is_err());
+
+        // 手順文字列が 4096 文字超
+        let too_long = "R ".repeat(2050);
+        assert!(parse_moves(&too_long).is_err());
+
+        // 未対応トークン（文字種不正および2文字目不正）
+        assert!(parse_moves("R X").is_err());
+        assert!(parse_moves("R3").is_err());
+    }
+}

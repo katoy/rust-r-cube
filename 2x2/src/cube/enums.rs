@@ -169,29 +169,32 @@ pub enum Move {
 }
 
 impl Move {
+    /// 利用可能なすべての回転操作（18種類）の静的配列。
+    pub const ALL_MOVES: [Move; 18] = [
+        Move::U,
+        Move::U2,
+        Move::Up,
+        Move::D,
+        Move::D2,
+        Move::Dp,
+        Move::L,
+        Move::L2,
+        Move::Lp,
+        Move::R,
+        Move::R2,
+        Move::Rp,
+        Move::F,
+        Move::F2,
+        Move::Fp,
+        Move::B,
+        Move::B2,
+        Move::Bp,
+    ];
+
     /// 利用可能なすべての回転操作（18種類）を一覧したベクタを返します。
     #[must_use]
     pub fn all_moves() -> Vec<Move> {
-        vec![
-            Move::U,
-            Move::U2,
-            Move::Up,
-            Move::D,
-            Move::D2,
-            Move::Dp,
-            Move::L,
-            Move::L2,
-            Move::Lp,
-            Move::R,
-            Move::R2,
-            Move::Rp,
-            Move::F,
-            Move::F2,
-            Move::Fp,
-            Move::B,
-            Move::B2,
-            Move::Bp,
-        ]
+        Self::ALL_MOVES.to_vec()
     }
 
     /// 指定された操作の逆操作（反対方向の回転）を返します。
@@ -261,5 +264,22 @@ impl std::fmt::Display for Move {
             Move::Bp => "B'",
         };
         write!(f, "{s}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_color_from_u8_all_values() {
+        assert_eq!(Color::from_u8(0), Color::White);
+        assert_eq!(Color::from_u8(1), Color::Yellow);
+        assert_eq!(Color::from_u8(2), Color::Green);
+        assert_eq!(Color::from_u8(3), Color::Blue);
+        assert_eq!(Color::from_u8(4), Color::Red);
+        assert_eq!(Color::from_u8(5), Color::Orange);
+        assert_eq!(Color::from_u8(6), Color::Gray);
+        assert_eq!(Color::from_u8(255), Color::Gray);
     }
 }

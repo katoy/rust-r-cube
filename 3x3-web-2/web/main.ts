@@ -1292,11 +1292,28 @@ setupKeyboardShortcuts({
 });
 setupArrowLegend();
 refresh();
+let compiledWasmModule: WebAssembly.Module | undefined;
+async function getCompiledWasmModule(): Promise<
+  WebAssembly.Module | undefined
+> {
+  if (compiledWasmModule) return compiledWasmModule;
+  if (typeof WebAssembly.compileStreaming !== "function") return undefined;
+  try {
+    const response = await fetch(wasmUrl);
+    if (!response.ok) return undefined;
+    compiledWasmModule = await WebAssembly.compileStreaming(response);
+    return compiledWasmModule;
+  } catch {
+    return undefined;
+  }
+}
+
 async function start(forceError = false) {
   try {
     if (forceError) throw new Error("forced start error");
+    const wasmModule = await getCompiledWasmModule();
     if (!mainReady) {
-      await init({ module_or_path: wasmUrl });
+      await init({ module_or_path: wasmModule ?? wasmUrl });
       if (isTestOrDev) {
         window.cube_studio = cubeStudio;
       }
@@ -1459,7 +1476,7 @@ async function start(forceError = false) {
         }
       }
       queueMicrotask(refresh);
-    });
+    }, wasmModule);
     refresh();
   } catch {
     message(

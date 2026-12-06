@@ -20,6 +20,7 @@ export class SolverClient {
       message: string,
       isInitError?: boolean,
     ) => void,
+    private wasmModule?: WebAssembly.Module,
   ) {
     this.restart();
   }
@@ -37,6 +38,7 @@ export class SolverClient {
     this.worker = new Worker(new URL("./solver.worker.ts", import.meta.url), {
       type: "module",
     });
+    this.worker.postMessage({ kind: "init", module: this.wasmModule });
     this.timer = window.setTimeout(
       () =>
         this.fail(

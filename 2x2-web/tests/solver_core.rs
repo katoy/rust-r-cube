@@ -249,15 +249,15 @@ fn test_move_cubes_basic() {
 }
 
 #[test]
-fn test_move_table_consistency() {
-    use rubiks_cube_2x2::solver::tables::MoveTable;
-    let mt = MoveTable::get();
+fn test_pruning_table_consistency() {
+    use rubiks_cube_2x2::solver::tables::PruningTable;
+    let pt = PruningTable::get();
     let mut cube = Cube::new();
     cube.apply_move(Move::U);
     let rc = RawCube::from_cube(&cube, &[0, 1, 2, 3, 4, 5]).unwrap();
-    let cp = rc.get_cp();
-    let next_cp = mt.cp[cp as usize][2]; // m=2 is Up
-    assert_eq!(next_cp, 0);
+    assert_eq!(pt.heuristic(&rc), 1);
+    assert!(!pt.exceeds(&rc, 1));
+    assert!(pt.exceeds(&rc, 0));
 }
 
 #[test]
@@ -340,4 +340,9 @@ fn test_solve_with_gray_stickers_skips_remap() {
     // RawCube::from_cube が Gray を認識できないため全向きで失敗 → 解なし
     let solution = solve(&cube, 3, true);
     assert!(!solution.found);
+
+    // DBL 位置が Gray の場合は get_all_orientations().find() が None を返すパス
+    let mut gray_dbl = Cube::new();
+    gray_dbl.stickers[6].color = Color::Gray;
+    assert!(!solve(&gray_dbl, 3, true).found);
 }

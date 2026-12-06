@@ -90,6 +90,9 @@ export interface Request {
   algorithm?: SolverAlgorithm;
 }
 
+export type WorkerMessage =
+  { kind: "init"; module?: WebAssembly.Module } | Request;
+
 export type Reply =
   | { kind: "ready"; elapsed: number }
   | { kind: "init-error"; error: string }

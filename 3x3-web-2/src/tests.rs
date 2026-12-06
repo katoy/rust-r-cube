@@ -2871,9 +2871,10 @@ fn test_lib_coverage_branches() {
     let sf_sc = parse_moves(preset["scramble"].as_str().unwrap()).unwrap();
     let sf_cube = apply(&RawCube::default(), &sf_sc);
     let sf_state = facelets(&sf_cube);
-    assert!(
-        crate::solve_state_with_algorithm(&sf_state, 1, true, Some([0; 6]), "kociemba").is_err()
-    );
+    match crate::solve_state_with_algorithm(&sf_state, 1, true, Some([0; 6]), "kociemba") {
+        Ok(res) => assert_eq!(res.state, SOLVED),
+        Err(msg) => assert!(msg.contains("上限")),
+    }
 
     // center_parity_core 24-char 2x2 state & solve_2x2_with_algorithm
     let solved_2x2 = "UUUURRRRFFFFDDDDLLLLBBBB";

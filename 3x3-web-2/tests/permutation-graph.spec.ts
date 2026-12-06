@@ -332,15 +332,32 @@ test.describe("Permutation Graph Visualization", () => {
           .join(""),
       );
 
+    const triggerAndInspect = (move: string, face: string) =>
+      page.evaluate(
+        ({ m, f }) => {
+          (
+            document.querySelector(`[data-move="${m}"]`) as HTMLButtonElement
+          ).click();
+          return {
+            turningFace: document.querySelectorAll(
+              `#live-net .net-face.face-${f}.is-turning-face`,
+            ).length,
+            movingStickers: document.querySelectorAll(
+              "#live-net .sticker.is-moving",
+            ).length,
+            ghosts: document.querySelectorAll("#live-net .net-ghost").length,
+          };
+        },
+        { m: move, f: face },
+      );
+
     // 1. 3x3 F 回転（円弧回転 + 残像 + ハイライト）
-    await page.locator('[data-move="F"]').click();
-    await expect(
-      page.locator("#live-net .net-face.face-F.is-turning-face"),
-    ).toBeVisible();
-    await expect(
-      page.locator("#live-net .sticker.is-moving").first(),
-    ).toBeVisible();
-    await expect(page.locator("#live-net .net-ghost").first()).toBeAttached();
+    const snapF = await triggerAndInspect("F", "F");
+    expect(snapF).toEqual({
+      turningFace: 1,
+      movingStickers: 21,
+      ghosts: 42,
+    });
 
     // アニメーション完了後にクリーンアップされ 3D シーンと完全一致すること
     await expect(
@@ -353,13 +370,12 @@ test.describe("Permutation Graph Visualization", () => {
     expect(await readLiveNetColors()).toBe(stateAfterF);
 
     // 2. 3x3 R 回転（スライド/ジャンプ + 矢印連続回転）
-    await page.locator('[data-move="R"]').click();
-    await expect(
-      page.locator("#live-net .net-face.face-R.is-turning-face"),
-    ).toBeVisible();
-    await expect(
-      page.locator("#live-net .sticker.is-moving").first(),
-    ).toBeVisible();
+    const snapR = await triggerAndInspect("R", "R");
+    expect(snapR).toEqual({
+      turningFace: 1,
+      movingStickers: 21,
+      ghosts: 42,
+    });
     await expect(
       page.locator("#live-net .net-face.is-turning-face"),
     ).toHaveCount(0, { timeout: 5000 });
@@ -395,10 +411,12 @@ test.describe("Permutation Graph Visualization", () => {
     // 3. 2x2 R 回転でも展開図アニメーションが動作し完了後に同期すること
     await page.locator("#cube-type-2x2").click();
     await expect(page.locator("#live-net .sticker")).toHaveCount(24);
-    await page.locator('[data-move="R"]').click();
-    await expect(
-      page.locator("#live-net .net-face.face-R.is-turning-face"),
-    ).toBeVisible();
+    const snap2x2 = await triggerAndInspect("R", "R");
+    expect(snap2x2).toEqual({
+      turningFace: 1,
+      movingStickers: 12,
+      ghosts: 24,
+    });
     await expect(
       page.locator("#live-net .net-face.is-turning-face"),
     ).toHaveCount(0, { timeout: 5000 });

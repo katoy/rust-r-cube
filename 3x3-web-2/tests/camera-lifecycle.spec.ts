@@ -91,7 +91,11 @@ test.describe("R02 & R10: Camera Lifecycle and Decode Generation", () => {
       // Image の onload をインターセプトして、file1 の onload を故意に file2 完了後に遅延発火させる
       const origImage = window.Image;
       let instanceCount = 0;
-      let firstImageOnload: any = null;
+      let firstImageOnload: (() => void) | null = null;
+      let resolveFirstImageReady: (() => void) | null = null;
+      const firstImageReady = new Promise<void>((res) => {
+        resolveFirstImageReady = res;
+      });
 
       // @ts-ignore
       window.Image = class extends origImage {
@@ -107,6 +111,7 @@ test.describe("R02 & R10: Camera Lifecycle and Decode Generation", () => {
                 firstImageOnload = () => {
                   realOnload?.call(self, new Event("load"));
                 };
+                resolveFirstImageReady?.();
               },
               get() {
                 return realOnload;
@@ -116,19 +121,23 @@ test.describe("R02 & R10: Camera Lifecycle and Decode Generation", () => {
         }
       };
 
-      // 1. file1 の処理を開始（onload の発火を保留）
-      const p1 = (camera as any).processFile(file1, "A");
-      // 2. 直後に file2 の処理を開始（通常通り完了）
-      const p2 = (camera as any).processFile(file2, "A");
+      try {
+        // 1. file1 の処理を開始し、checkImagePixelCount 通過後に new Image() へ進むまで待つ
+        const p1 = (camera as any).processFile(file1, "A");
+        await firstImageReady;
+        // 2. 直後に file2 の処理を開始（通常通り完了）
+        const p2 = (camera as any).processFile(file2, "A");
 
-      await p2;
-      // file2 完了時点で imageA は file2 (20x20)
-      // ここで遅延していた file1 の onload を発火させる
-      if (firstImageOnload) {
-        firstImageOnload();
+        await p2;
+        // file2 完了時点で imageA は file2 (20x20)
+        // ここで遅延していた file1 の onload を発火させる
+        if (firstImageOnload) {
+          firstImageOnload();
+        }
+        await p1;
+      } finally {
+        window.Image = origImage;
       }
-      await p1;
-      window.Image = origImage;
 
       // 最終的な imageA のサイズを検証（file2 である 20x20 であるべき。file1 の 10x10 で上書きされてはいけない）
       const finalImage = (camera as any).imageA;

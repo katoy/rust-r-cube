@@ -494,7 +494,7 @@ npm run preview
 ```text
 3x3-web-2/
 ├── Cargo.toml               # Rust WASM パッケージ定義
-├── cubes/                   # 状態プリセット JSON (superflip.json 等)
+├── public/cubes/            # 状態プリセット JSON (superflip.json 等)
 ├── src/                     # Rust ソルバー実装 (3×3×3 & 2×2×2 探索エンジン)
 │   ├── lib.rs               # WASM バインディング & キューブ種別ディスパッチ
 │   ├── c3x3/                # 3×3×3 ソルバー群

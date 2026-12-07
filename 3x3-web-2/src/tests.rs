@@ -468,20 +468,14 @@ fn complete_end_to_end_multiple_seeds() {
 
 fn superflip_preset_moves() -> Vec<usize> {
     let preset: serde_json::Value =
-        serde_json::from_str(include_str!("../cubes/superflip.json")).unwrap();
+        serde_json::from_str(include_str!("../public/cubes/superflip.json")).unwrap();
     parse_moves(preset["scramble"].as_str().unwrap()).unwrap()
 }
 
 #[test]
 fn superflip_preset_flips_all_edges_without_moving_pieces() {
     let preset: serde_json::Value =
-        serde_json::from_str(include_str!("../cubes/superflip.json")).unwrap();
-    let public_preset: serde_json::Value =
         serde_json::from_str(include_str!("../public/cubes/superflip.json")).unwrap();
-    assert_eq!(
-        preset, public_preset,
-        "Published preset must match the source"
-    );
 
     let moves = parse_moves(preset["scramble"].as_str().unwrap()).unwrap();
     let cube = apply(&RawCube::default(), &moves);
@@ -2825,6 +2819,7 @@ fn test_lib_coverage_branches() {
     crate::push_kociemba_phases(&mut ph_dir, 0, 4, false);
     assert!(ph_dir[0].name.contains("直接解決"));
     crate::push_kociemba_phases(&mut ph_dir, 0, 0, false);
+    assert_eq!(ph_dir.len(), 1);
 
     // solve_kociemba_with_centers: (0, 0) None, (2000, 0) sequential fallback, and fixes_empty==true
     let sc = parse_moves("R U").unwrap();
@@ -2838,7 +2833,7 @@ fn test_lib_coverage_branches() {
         &cube,
         centers_mismatch,
         0,
-        0,
+        || 0,
         &mut nodes,
         &mut infos
     )
@@ -2848,7 +2843,7 @@ fn test_lib_coverage_branches() {
         &cube,
         centers_mismatch,
         2000,
-        0,
+        || 0,
         &mut nodes,
         &mut infos
     )
@@ -2858,30 +2853,41 @@ fn test_lib_coverage_branches() {
         &cube,
         centers_match,
         2000,
-        2000,
+        || 2000,
         &mut nodes,
         &mut infos
     )
     .unwrap()
     .is_some());
 
-    // Kociemba non-optimized fallback timeout (superflip with include_orientation=true, initial_centers=Some, budget=1)
+    // Kociemba non-optimized fallback timeout (deterministic budget=0 check)
     let preset: serde_json::Value =
-        serde_json::from_str(include_str!("../cubes/superflip.json")).unwrap();
+        serde_json::from_str(include_str!("../public/cubes/superflip.json")).unwrap();
     let sf_sc = parse_moves(preset["scramble"].as_str().unwrap()).unwrap();
     let sf_cube = apply(&RawCube::default(), &sf_sc);
     let sf_state = facelets(&sf_cube);
-    match crate::solve_state_with_algorithm(&sf_state, 1, true, Some([0; 6]), "kociemba") {
-        Ok(res) => assert_eq!(res.state, SOLVED),
-        Err(msg) => assert!(msg.contains("上限")),
-    }
+    let timeout_err =
+        crate::solve_state_with_algorithm(&sf_state, 0, true, Some([0; 6]), "kociemba")
+            .unwrap_err();
+    assert!(
+        timeout_err.contains("上限"),
+        "unexpected err: {timeout_err}"
+    );
 
     // center_parity_core 24-char 2x2 state & solve_2x2_with_algorithm
     let solved_2x2 = "UUUURRRRFFFFDDDDLLLLBBBB";
     assert_eq!(crate::center_parity_core(solved_2x2).unwrap(), 0);
     assert!(crate::solve_2x2_with_algorithm(solved_2x2, true, "lbl").is_ok());
     let json_err = serde_json::from_str::<u8>("").unwrap_err();
-    let _ = crate::to_js_error(json_err);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = crate::to_js_error(json_err);
+    }
+    #[cfg(target_arch = "wasm32")]
+    assert!(!crate::to_js_error(json_err)
+        .as_string()
+        .unwrap_or_default()
+        .is_empty());
 }
 
 #[test]
@@ -3127,4 +3133,82 @@ fn test_all_solvers_pass_independent_verifier() {
             crate::verifier::verify_result_data(&sc2_state, include_ori, None, &res2).unwrap();
         }
     }
+}
+
+#[test]
+fn test_r1_solve_kociemba_with_centers_evaluates_oriented_budget_after_color_search() {
+    // R-1 回帰: oriented_budget_fn は search_color.solve 完了後にのみ評価され、
+    // fixes_empty == true の場合は評価自体がスキップされること
+    let sc_mismatch = parse_moves("R U").unwrap();
+    let cube_mismatch = apply(&RawCube::default(), &sc_mismatch);
+    let centers_mismatch = [0, 2, 2, 0, 0, 0];
+    let mut nodes = 0u64;
+    let mut infos = Vec::new();
+    let start = web_time::Instant::now();
+    let mut called_elapsed = None;
+
+    let res = crate::solve_kociemba_with_centers(
+        &cube_mismatch,
+        centers_mismatch,
+        2000,
+        || {
+            called_elapsed = Some(start.elapsed());
+            0
+        },
+        &mut nodes,
+        &mut infos,
+    )
+    .unwrap();
+    assert!(called_elapsed.is_some());
+    assert!(nodes > 0);
+    assert!(res.is_some());
+
+    // fixes_empty == true 経路では同時最適化をスキップし、oriented_budget_fn を呼ばない
+    let centers_match = crate::supercube::apply_moves_to_centers([0; 6], &sc_mismatch);
+    let mut skipped_calls = 0usize;
+    let mut nodes2 = 0u64;
+    let mut infos2 = Vec::new();
+    let res2 = crate::solve_kociemba_with_centers(
+        &cube_mismatch,
+        centers_match,
+        2000,
+        || {
+            skipped_calls += 1;
+            2000
+        },
+        &mut nodes2,
+        &mut infos2,
+    )
+    .unwrap();
+    assert_eq!(skipped_calls, 0);
+    assert!(res2.is_some());
+}
+
+#[test]
+fn test_r2_unnormalized_initial_centers_are_normalized() {
+    // R-2 回帰: apply_moves_to_centers と solve_state_with_algorithm が
+    // 4 の倍数や負数を含む initial_centers を全6面で mod 4 正規化すること
+    assert_eq!(
+        crate::supercube::apply_moves_to_centers([4, -4, 5, 0, 8, -3], &[]),
+        [0, 0, 1, 0, 0, 1]
+    );
+
+    // 既完成盤面に [4, 0, -4, 0, 0, 0] を渡しても budget=0 で即 0 手解決すること
+    let solved_res =
+        crate::solve_state_with_algorithm(SOLVED, 0, true, Some([4, 0, -4, 0, 0, 0]), "kociemba")
+            .unwrap();
+    assert!(solved_res.moves.is_empty());
+
+    // R 1手スクランブルに対し R面のセンターが 1 (mod 4) かつ U面が 4 (0 mod 4) でも正しく検証通過すること
+    let r_cube = apply(&RawCube::default(), &parse_moves("R").unwrap());
+    let r_state = facelets(&r_cube);
+    let r_res = crate::solve_state_with_algorithm(
+        &r_state,
+        5000,
+        true,
+        Some([4, 1, 0, 0, -8, 0]),
+        "kociemba",
+    )
+    .unwrap();
+    crate::verifier::verify_result_data(&r_state, true, Some([4, 1, 0, 0, -8, 0]), &r_res).unwrap();
 }

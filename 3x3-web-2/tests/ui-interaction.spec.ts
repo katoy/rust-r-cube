@@ -134,7 +134,10 @@ test.describe("R11, R12 & Preset Metadata Fixes", () => {
   test("Preset Metadata: easy-5-moves.json solution correctly solves scramble", async ({
     page,
   }) => {
-    const jsonPath = path.resolve(__dirname, "../cubes/easy-5-moves.json");
+    const jsonPath = path.resolve(
+      __dirname,
+      "../public/cubes/easy-5-moves.json",
+    );
     const content = JSON.parse(fs.readFileSync(jsonPath, "utf-8"));
 
     // easy-5-moves の scramble と solution_moves

@@ -179,7 +179,7 @@ fn solve_kociemba_with_centers(
     cube: &coord::RawCube,
     centers: [i32; 6],
     color_budget: u32,
-    oriented_budget: u32,
+    oriented_budget_fn: impl FnOnce() -> u32,
     total_nodes: &mut u64,
     phase_infos: &mut Vec<PhaseInfo>,
 ) -> Result<Option<Vec<usize>>, String> {
@@ -216,6 +216,7 @@ fn solve_kociemba_with_centers(
         return Ok(Some(seq_moves));
     }
 
+    let oriented_budget = oriented_budget_fn();
     let mut search_oriented = search::Search::new(oriented_budget).with_target_centers(centers);
     if seq_len < usize::MAX {
         search_oriented.set_max_total(seq_len);
@@ -249,6 +250,7 @@ pub fn solve_state_with_algorithm(
     if state.len() == 24 {
         return c2x2::solve(state, budget_ms, include_orientation, algorithm);
     }
+    let initial_centers = initial_centers.map(|c| c.map(|v| v.rem_euclid(4)));
     let cube = cube::parse_state(state)?;
     if let (true, Some(centers)) = (include_orientation, initial_centers) {
         let center_parity = centers.iter().map(|c| c.rem_euclid(4)).sum::<i32>() % 2;
@@ -365,13 +367,11 @@ pub fn solve_state_with_algorithm(
                     let remaining_budget = budget_ms.saturating_sub(elapsed_ms);
                     let color_budget =
                         (remaining_budget / 2).clamp(100.min(remaining_budget), 2000);
-                    let elapsed_after_color = start.elapsed().as_millis() as u32;
-                    let oriented_budget = budget_ms.saturating_sub(elapsed_after_color);
                     solve_kociemba_with_centers(
                         &cube,
                         centers,
                         color_budget,
-                        oriented_budget,
+                        || budget_ms.saturating_sub(start.elapsed().as_millis() as u32),
                         &mut total_nodes,
                         &mut phase_infos,
                     )?

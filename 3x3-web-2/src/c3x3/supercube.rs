@@ -152,6 +152,9 @@ pub fn cancel_redundant_moves(moves: &[usize]) -> Vec<usize> {
 
 /// 手順列（3x3 の各手）を適用した後の 6 面のセンター回転角度（0: 0°, 1: 90°, 2: 180°, 3: 270°）を計算します。
 pub fn apply_moves_to_centers(mut centers: [i32; 6], moves: &[usize]) -> [i32; 6] {
+    for c in &mut centers {
+        *c = c.rem_euclid(4);
+    }
     for &m in moves {
         let f = m / 3;
         let t = match m % 3 {

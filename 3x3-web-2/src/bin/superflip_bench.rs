@@ -2,7 +2,7 @@
 fn main() {
     // UI と同じプリセットを使用する
     let preset: serde_json::Value =
-        serde_json::from_str(include_str!("../../cubes/superflip.json")).unwrap();
+        serde_json::from_str(include_str!("../../public/cubes/superflip.json")).unwrap();
     let superflip_seq = preset["scramble"].as_str().unwrap();
 
     let moves: Vec<usize> = cube_studio::cube::parse_moves(superflip_seq).unwrap();

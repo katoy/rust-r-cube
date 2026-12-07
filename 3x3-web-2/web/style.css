@@ -1598,7 +1598,8 @@ dialog > p {
     font-size: 9px;
     padding: 2px 6px;
   }
-  .live-net-wrap {
+  .live-net-wrap,
+  .stage-views[data-view-mode="graph"] .live-net-wrap {
     max-width: 168px;
   }
   .live-net-wrap .cube-net {

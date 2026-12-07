@@ -266,4 +266,92 @@ fn bad_fn() -> Result<(), ()> {
       })
       .toBe(false);
   });
+
+  test("R-8: guardrails detects F1 behind non-block #[cfg(test)], F8 transitive WASM, verifier whitelist, and --strict-missing", () => {
+    const scriptPath = path.join(
+      projectRoot,
+      "scripts/check-review-guardrails.js",
+    );
+    const runGuardrails = (targetDir: string, extraArgs: string[] = []) =>
+      new Promise<{ code: number | null; stdout: string; stderr: string }>(
+        (resolve) => {
+          exec(
+            `node "${scriptPath}" "${targetDir}" ${extraArgs.join(" ")}`,
+            { cwd: projectRoot },
+            (err, stdout, stderr) => {
+              resolve({
+                code: err ? (err.code ?? 1) : 0,
+                stdout,
+                stderr,
+              });
+            },
+          );
+        },
+      );
+
+    return (async () => {
+      // 1. #[cfg(test)] mod tests; の後ろにある本番 #[cfg(debug_assertions)] がマスキングされないこと
+      const tmp1 = fs.mkdtempSync(path.join(projectRoot, ".guardrail-r8-1-"));
+      try {
+        fs.mkdirSync(path.join(tmp1, "src"), { recursive: true });
+        fs.writeFileSync(
+          path.join(tmp1, "src/lib.rs"),
+          `#[cfg(test)]\nmod tests;\n\n#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]\nfn prod_check() -> Result<(), ()> {\n  return Err(());\n}\n`,
+        );
+        const r1 = await runGuardrails(tmp1);
+        expect(r1.code).toBe(1);
+        expect(r1.stderr).toContain("F1-RELEASE-VERIFICATION");
+      } finally {
+        fs.rmSync(tmp1, { recursive: true, force: true });
+      }
+
+      // 2. web/solution-verifier.ts の推移的 WASM 依存を検知すること
+      const tmp2 = fs.mkdtempSync(path.join(projectRoot, ".guardrail-r8-2-"));
+      try {
+        fs.mkdirSync(path.join(tmp2, "web"), { recursive: true });
+        fs.writeFileSync(
+          path.join(tmp2, "web/helper.ts"),
+          `import { center_parity } from "../pkg/cube_studio";\nexport { center_parity };\n`,
+        );
+        fs.writeFileSync(
+          path.join(tmp2, "web/solution-verifier.ts"),
+          `import { center_parity } from "./helper";\nexport const x = center_parity;\n`,
+        );
+        const r2 = await runGuardrails(tmp2);
+        expect(r2.code).toBe(1);
+        expect(r2.stderr).toContain("F8-SOLUTION-VERIFICATION-GATE");
+        expect(r2.stderr).toContain("web/helper.ts");
+      } finally {
+        fs.rmSync(tmp2, { recursive: true, force: true });
+      }
+
+      // 3. src/verifier.rs のホワイトリスト外参照（crate::cube 等）を検知すること
+      const tmp3 = fs.mkdtempSync(path.join(projectRoot, ".guardrail-r8-3-"));
+      try {
+        fs.mkdirSync(path.join(tmp3, "src"), { recursive: true });
+        fs.writeFileSync(
+          path.join(tmp3, "src/verifier.rs"),
+          `use crate::ResultData;\nuse crate::cube::SOLVED;\npub fn ok(_: &ResultData) { let _ = SOLVED; }\n`,
+        );
+        const r3 = await runGuardrails(tmp3);
+        expect(r3.code).toBe(1);
+        expect(r3.stderr).toContain("F8-SOLUTION-VERIFICATION-GATE");
+        expect(r3.stderr).toContain("crate::cube");
+      } finally {
+        fs.rmSync(tmp3, { recursive: true, force: true });
+      }
+
+      // 4. --strict-missing 指定時は src/verifier.rs 欠損をエラーにすること
+      const tmp4 = fs.mkdtempSync(path.join(projectRoot, ".guardrail-r8-4-"));
+      try {
+        fs.mkdirSync(path.join(tmp4, "src"), { recursive: true });
+        const r4 = await runGuardrails(tmp4, ["--strict-missing"]);
+        expect(r4.code).toBe(1);
+        expect(r4.stderr).toContain("F8-SOLUTION-VERIFICATION-GATE");
+        expect(r4.stderr).toContain("src/verifier.rs");
+      } finally {
+        fs.rmSync(tmp4, { recursive: true, force: true });
+      }
+    })();
+  });
 });

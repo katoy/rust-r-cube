@@ -145,10 +145,12 @@ function updateSolverNote() {
 }
 
 solverAlgo.onchange = () => {
+  $("extended").hidden = true;
   updateSolverNote();
   persist();
 };
 includeOrientation.onchange = () => {
+  $("extended").hidden = true;
   refresh();
 };
 
@@ -277,6 +279,7 @@ function message(text = "") {
 }
 function stop() {
   const wasPlaying = playing;
+  const wasInMotion = inMotion;
   playing = false;
   playbackRun++;
   motion++;
@@ -285,8 +288,8 @@ function stop() {
   liveNetAnimator.finish();
   fallbackNetAnimator.finish();
   inMotion = false;
-  if (wasPlaying) {
-    persist();
+  if (wasPlaying || wasInMotion) {
+    if (wasPlaying) persist();
     refresh();
   }
 }
@@ -670,6 +673,7 @@ store.subscribe((_s, { type }) => {
     return;
   }
   if (type === "cube-type") {
+    $("extended").hidden = true;
     compareController.clearComparison();
     updateCubeTypeUI(store.getCubeType());
     scene?.setCubeType(store.getCubeType());
@@ -681,6 +685,7 @@ store.subscribe((_s, { type }) => {
     type === "redo" ||
     type === "algorithm"
   ) {
+    $("extended").hidden = true;
     compareController.clearComparison();
     updateCubeTypeUI(store.getCubeType());
     scene?.setCubeType(store.getCubeType());
@@ -743,12 +748,13 @@ function enqueueNetAnimations(
   nextCenters: number[],
   speed: number,
   prevArrowInfo?: CellArrowInfo,
+  resolvedNextArrowInfo?: CellArrowInfo,
 ) {
   const cubeType = store.getCubeType();
   const is2x2 = cubeType === "2x2";
   const nextArrowInfo = is2x2
     ? undefined
-    : getCellArrowInfo(nextState, nextCenters);
+    : (resolvedNextArrowInfo ?? getCellArrowInfo(nextState, nextCenters));
   if (subViewType === "net" && stageViewMode !== "3d") {
     turns.push(
       liveNetAnimator.animateTurn({
@@ -808,7 +814,7 @@ async function seek(target: number, animate = true) {
     const speed = Number($<HTMLSelectElement>("speed").value);
     const turns: Promise<void>[] = [];
     if (scene) {
-      turns.push(scene.turn(move, nextState, speed, prevArrowInfo));
+      turns.push(scene.turn(move, nextState, speed, lastArrowInfo));
     }
     if (graph) {
       turns.push(graph.animateTurn(move, prevState, nextState, speed));
@@ -821,6 +827,7 @@ async function seek(target: number, animate = true) {
       nextCenters,
       speed,
       prevArrowInfo,
+      lastArrowInfo,
     );
     await Promise.all(turns);
   } else if (animate && move && !animatorReady && !reduced.checked)
@@ -912,7 +919,7 @@ async function applyAlgorithm(algorithm: string, animate = true) {
       const turns: Promise<void>[] = [];
       if (scene) {
         turns.push(
-          scene.turn(result.moves[0], nextState, speed, prevArrowInfo),
+          scene.turn(result.moves[0], nextState, speed, lastArrowInfo),
         );
       }
       if (graph) {
@@ -928,6 +935,7 @@ async function applyAlgorithm(algorithm: string, animate = true) {
         nextCenters,
         speed,
         prevArrowInfo,
+        lastArrowInfo,
       );
       await Promise.all(turns);
     }
@@ -1560,9 +1568,12 @@ async function start(forceError = false) {
 
         if (
           data.solverAlgorithm &&
-          (VALID_SOLVERS as readonly string[]).includes(data.solverAlgorithm)
+          SOLVERS_BY_TYPE[restoredType].includes(data.solverAlgorithm)
         ) {
           solverAlgo.value = data.solverAlgorithm;
+          updateSolverNote();
+        } else if (data.solverAlgorithm) {
+          solverAlgo.value = DEFAULT_SOLVER[restoredType];
           updateSolverNote();
         }
 
@@ -1578,42 +1589,25 @@ async function start(forceError = false) {
 
     const parsedParams = parseUrlParams(window.location.search);
     let paramsApplied = false;
-    let hasInvalidParam = false;
-    if (parsedParams.hasInvalidCenters) {
-      hasInvalidParam = true;
-    }
-    const targetType: CubeType | undefined =
-      parsedParams.cubeType ||
-      (parsedParams.state
-        ? parsedParams.state.length === 24
-          ? "2x2"
-          : "3x3"
-        : undefined);
-    if (targetType) {
-      store.setCubeType(targetType);
-      scene?.setCubeType(targetType);
-      graph?.setCubeType(targetType);
-      updateCubeTypeUI(targetType);
-      paramsApplied = true;
-    }
-    if (parsedParams.solver) {
-      solverAlgo.value = parsedParams.solver;
-      updateSolverNote();
-      paramsApplied = true;
-    }
+    let hasInvalidParam = Boolean(
+      parsedParams.hasInvalidCenters ||
+      parsedParams.hasInvalidState ||
+      parsedParams.hasInvalidType,
+    );
     if (parsedParams.state) {
       try {
         validate(parsedParams.state);
         const is2x2 = parsedParams.state.length === 24;
         const restoredType: CubeType = is2x2 ? "2x2" : "3x3";
-        store.setCubeType(restoredType);
-        scene?.setCubeType(restoredType);
-        graph?.setCubeType(restoredType);
         const restoredCenters = is2x2
           ? [0, 0, 0, 0, 0, 0]
           : parsedParams.centers
             ? centersFromInput(parsedParams.state, parsedParams.centers)
             : automaticCenters(parsedParams.state);
+        store.setCubeType(restoredType);
+        scene?.setCubeType(restoredType);
+        graph?.setCubeType(restoredType);
+        updateCubeTypeUI(restoredType);
         store.replace(parsedParams.state, false, restoredCenters);
         paramsApplied = true;
       } catch {
@@ -1621,7 +1615,8 @@ async function start(forceError = false) {
       }
     } else if (parsedParams.alg) {
       try {
-        const is2x2 = store.getCubeType() === "2x2";
+        const algType: CubeType = parsedParams.cubeType ?? store.getCubeType();
+        const is2x2 = algType === "2x2";
         const baseSolved = is2x2 ? SOLVED_2X2 : SOLVED;
         const cleanAlg = parsedParams.alg.replace(/[_+]/g, " ").trim();
         const result: ResultData = JSON.parse(
@@ -1631,26 +1626,41 @@ async function start(forceError = false) {
         const nextCenters = is2x2
           ? [0, 0, 0, 0, 0, 0]
           : rotateCenters([0, 0, 0, 0, 0, 0], result.moves);
+        if (algType !== store.getCubeType()) {
+          store.setCubeType(algType);
+          scene?.setCubeType(algType);
+          graph?.setCubeType(algType);
+          updateCubeTypeUI(algType);
+        }
         store.replace(result.state, false, nextCenters);
         paramsApplied = true;
       } catch {
         hasInvalidParam = true;
       }
+    } else if (parsedParams.cubeType) {
+      store.setCubeType(parsedParams.cubeType);
+      scene?.setCubeType(parsedParams.cubeType);
+      graph?.setCubeType(parsedParams.cubeType);
+      updateCubeTypeUI(parsedParams.cubeType);
+      paramsApplied = true;
     }
     const messages: string[] = [];
     if (hasInvalidParam) {
       messages.push("URLパラメータで指定された盤面または手順が無効です。");
     }
     const finalType = store.getCubeType();
-    if (
-      parsedParams.solver &&
-      !SOLVERS_BY_TYPE[finalType].includes(parsedParams.solver)
-    ) {
-      // 種別に合わないソルバーは既定値へ戻し、黙って別ソルバーで解かないよう通知する
-      solverAlgo.value = DEFAULT_SOLVER[finalType];
-      messages.push(
-        `ソルバー「${parsedParams.solver}」は ${finalType} では使えないため、既定の「${DEFAULT_SOLVER[finalType]}」を使用します。`,
-      );
+    if (parsedParams.solver) {
+      if (SOLVERS_BY_TYPE[finalType].includes(parsedParams.solver)) {
+        solverAlgo.value = parsedParams.solver;
+        updateSolverNote();
+        paramsApplied = true;
+      } else {
+        // 種別に合わないソルバーは既定値へ戻し、黙って別ソルバーで解かないよう通知する
+        solverAlgo.value = DEFAULT_SOLVER[finalType];
+        messages.push(
+          `ソルバー「${parsedParams.solver}」は ${finalType} では使えないため、既定の「${DEFAULT_SOLVER[finalType]}」を使用します。`,
+        );
+      }
     }
     if (messages.length > 0) {
       message(messages.join(" "));

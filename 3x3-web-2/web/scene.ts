@@ -139,9 +139,8 @@ export class CubeScene {
     floor.receiveShadow = true;
     this.scene.add(floor);
 
-    this.buildCube("3x3");
-
     // 矢印用ジオメトリとアウトラインマテリアルを事前生成（再利用でGPUメモリリーク防止）
+    // ※ buildCube の前に初期化する必要がある
     const stemW = 0.05;
     const stemH = 0.16;
     const headW = 0.15;
@@ -179,6 +178,20 @@ export class CubeScene {
       side: THREE.DoubleSide,
     });
 
+    // OrbitControls も buildCube の前に初期化
+    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    this.controls.addEventListener("change", () => {
+      this.dirty = true;
+    });
+    this.controls.enablePan = true;
+    this.controls.enableDamping = true;
+    this.controls.minDistance = 6;
+    this.controls.maxDistance = 15;
+    this.controls.minPolarAngle = 0.12;
+    this.controls.maxPolarAngle = Math.PI - 0.12;
+
+    this.buildCube("3x3");
+
     const defaultColorMat = this.getColorMaterial(ARROW_COLORS.NORMAL);
     for (let i = 0; i < 54; i++) {
       const outlineMesh = new THREE.Mesh(
@@ -197,16 +210,6 @@ export class CubeScene {
       this.arrowGroup.add(arrowMesh);
     }
 
-    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
-    this.controls.addEventListener("change", () => {
-      this.dirty = true;
-    });
-    this.controls.enablePan = true;
-    this.controls.enableDamping = true;
-    this.controls.minDistance = 6;
-    this.controls.maxDistance = 15;
-    this.controls.minPolarAngle = 0.12;
-    this.controls.maxPolarAngle = Math.PI - 0.12;
     this.resetView();
     this.observer = new ResizeObserver(() => this.resize(false));
     this.observer.observe(host);
@@ -356,8 +359,21 @@ export class CubeScene {
     if (this.cubeType === type && !state) return;
     // 再生中のアニメーションは旧サイズのまま完了させ、完了コールバックの show() が新サイズで走らないようにする
     this.finish();
+    const wasTypeChanged = this.cubeType !== type;
     this.cubeType = type;
     this.buildCube(type);
+    // Cube type が変わった時だけカメラ距離を調整
+    if (wasTypeChanged) {
+      if (type === "2x2") {
+        // 2x2 is smaller (±0.985) compared to 3x3 (±1.49)
+        this.controls.minDistance = 4;
+        this.controls.maxDistance = 10;
+      } else {
+        // 3x3 default
+        this.controls.minDistance = 6;
+        this.controls.maxDistance = 15;
+      }
+    }
     if (state) {
       this.show(state);
     }

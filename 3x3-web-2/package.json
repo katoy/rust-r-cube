@@ -25,7 +25,7 @@
     "benchmark:superflip": "cargo run --release --bin superflip_bench",
     "benchmark:web": "CUBE_BENCH=1 playwright test tests/performance.spec.ts --output=benchmark-results",
     "check:guardrails": "node scripts/check-review-guardrails.js",
-    "check": "npm run check:guardrails && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test --release && npm run format:check && npm run build && npm test"
+    "check": "npm run check:guardrails && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test --release && npm run format:check && npm run build && npm run generate-test-images && npm test"
   },
   "dependencies": {
     "three": "0.186.0"

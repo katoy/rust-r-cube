@@ -11,6 +11,8 @@
 /test-images/
 /coverage-e2e/
 /coverage-e2e-advanced/
+/coverage-tarpaulin*/
+/coverage*.txt
 *.lcov
 
 # OS and editor artifacts

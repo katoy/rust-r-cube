@@ -23,6 +23,7 @@ interface StickerRect {
 interface AnimItem {
   el: HTMLElement;
   arrowEl: SVGElement | null;
+  origArrowTransform: string;
   ghostEls: HTMLSpanElement[];
   startCx: number;
   startCy: number;
@@ -31,6 +32,10 @@ interface AnimItem {
   w: number;
   h: number;
   isArc: boolean;
+  r0: number;
+  r1: number;
+  a0: number;
+  deltaA: number;
   isJump: boolean;
   fromArrowDeg: number;
   extraArrowDelta: number;
@@ -97,11 +102,14 @@ export class NetAnimator {
       `.net-face.face-${face}`,
     );
     const faceGrid = faceEl?.querySelector<HTMLElement>(".face-grid");
-    const rects: StickerRect[] = [];
+    const rects: (StickerRect | undefined)[] = Array.from({
+      length: totalStickers,
+    });
     this.host
       .querySelectorAll<HTMLElement>(".sticker[data-index]")
       .forEach((el) => {
         const idx = Number(el.dataset.index);
+        if (!Number.isInteger(idx) || idx < 0 || idx >= totalStickers) return;
         const r = el.getBoundingClientRect();
         rects[idx] = {
           el,
@@ -113,30 +121,46 @@ export class NetAnimator {
         };
       });
 
-    if (!faceEl || !faceGrid || rects.length < totalStickers) {
+    if (
+      !faceEl ||
+      !faceGrid ||
+      rects.length !== totalStickers ||
+      rects.some((r) => !r)
+    ) {
       onFinish();
       return;
     }
 
+    const validRects = rects as StickerRect[];
     const gridRect = faceGrid.getBoundingClientRect();
     const faceCenterX = gridRect.left - hostRect.left + gridRect.width / 2;
     const faceCenterY = gridRect.top - hostRect.top + gridRect.height / 2;
-    const stickerStep = Math.max(1, rects[0].w);
+    const stickerStep = Math.max(1, validRects[0].w);
 
     faceEl.classList.add("is-turning-face");
     const ghostLayer = document.createElement("div");
     ghostLayer.className = "net-anim-ghosts";
     ghostLayer.setAttribute("aria-hidden", "true");
 
+    const targetRad = (moveAngle * Math.PI) / 180;
+    const twoPi = 2 * Math.PI;
     const items: AnimItem[] = [];
     for (let src = 0; src < totalStickers; src++) {
       const dst = perm[src];
       const isOnFace = src >= faceStart && src < faceEnd;
       if (src === dst && !isOnFace) continue;
 
-      const start = rects[src];
-      const end = rects[dst];
+      const start = validRects[src];
+      const end = validRects[dst];
       const isArc = isOnFace || face === "F";
+      const r0 = Math.hypot(start.cx - faceCenterX, start.cy - faceCenterY);
+      const r1 = Math.hypot(end.cx - faceCenterX, end.cy - faceCenterY);
+      const a0 = Math.atan2(start.cy - faceCenterY, start.cx - faceCenterX);
+      const a1 = Math.atan2(end.cy - faceCenterY, end.cx - faceCenterX);
+      const deltaA =
+        ((((a1 - a0 - targetRad + Math.PI) % twoPi) + twoPi) % twoPi) -
+        Math.PI +
+        targetRad;
       const srcFace = Math.floor(src / perFace);
       const dstFace = Math.floor(dst / perFace);
       const [sc, sr] = NET_FACE_POS[srcFace];
@@ -171,6 +195,7 @@ export class NetAnimator {
       items.push({
         el: start.el,
         arrowEl: start.arrowEl,
+        origArrowTransform: start.arrowEl?.style.transform ?? "",
         ghostEls,
         startCx: start.cx,
         startCy: start.cy,
@@ -179,6 +204,10 @@ export class NetAnimator {
         w: start.w,
         h: start.h,
         isArc,
+        r0,
+        r1,
+        a0,
+        deltaA,
         isJump,
         fromArrowDeg: fromDeg,
         extraArrowDelta,
@@ -189,14 +218,20 @@ export class NetAnimator {
 
     const calcState = (item: AnimItem, p: number) => {
       if (item.isArc) {
-        const rad = (moveAngle * p * Math.PI) / 180;
-        const cos = Math.cos(rad);
-        const sin = Math.sin(rad);
-        const dx = item.startCx - faceCenterX;
-        const dy = item.startCy - faceCenterY;
+        let x: number;
+        let y: number;
+        if (item.r0 < 1e-3 && item.r1 < 1e-3) {
+          x = item.startCx;
+          y = item.startCy;
+        } else {
+          const r = item.r0 + (item.r1 - item.r0) * p;
+          const a = item.a0 + item.deltaA * p;
+          x = faceCenterX + r * Math.cos(a);
+          y = faceCenterY + r * Math.sin(a);
+        }
         return {
-          x: faceCenterX + dx * cos - dy * sin,
-          y: faceCenterY + dx * sin + dy * cos,
+          x,
+          y,
           rot: moveAngle * p,
           scale: 1,
           alpha: 1,
@@ -239,6 +274,7 @@ export class NetAnimator {
       this.active = anim;
 
       const step = (now: number) => {
+        if (this.active !== anim) return;
         const raw = clamp01((now - startTime) / duration);
         const p = raw * raw * (3 - 2 * raw);
 
@@ -294,6 +330,9 @@ export class NetAnimator {
       item.el.style.transform = "";
       item.el.style.opacity = "";
       item.el.style.boxShadow = "";
+      if (item.arrowEl) {
+        item.arrowEl.style.transform = item.origArrowTransform;
+      }
     }
     anim.ghostLayer.remove();
     anim.onFinish();

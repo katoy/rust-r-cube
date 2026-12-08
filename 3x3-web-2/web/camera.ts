@@ -765,9 +765,13 @@ export class TwoViewCamera {
     // 新画像の選択・読込を開始した時点で該当ビューの旧結果を失効させて再読取待ちにする
     if (existingGeneration === undefined) this.beginImageLoad(view);
 
+    const currentGen = () =>
+      view === "A" ? this.loadGenerationA : this.loadGenerationB;
+
     try {
       await checkImagePixelCount(file);
     } catch (err) {
+      if (generation !== currentGen()) return;
       this.imageLoadFailed(view, generation);
       // 判定不能形式も含め、デコード前に拒否した理由を表示する
       this.error(
@@ -775,6 +779,8 @@ export class TwoViewCamera {
       );
       return;
     }
+
+    if (generation !== currentGen()) return;
 
     const url = URL.createObjectURL(file);
     return new Promise((resolve) => {

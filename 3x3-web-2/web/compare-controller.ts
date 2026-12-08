@@ -302,9 +302,9 @@ export function createCompareController(deps: CompareControllerDeps) {
           window.scrollTo({ top: 0, behavior: "smooth" });
         }
         deps.getSolverNoteEl().textContent = `${chosenResult.nodes.toLocaleString()} ノードを探索 · 完成を検証`;
-        if (chosenResult.moves.length === 0) {
-          deps.message("すでに6面が揃っています。");
-        }
+        deps.message(
+          chosenResult.moves.length === 0 ? "すでに6面が揃っています。" : "",
+        );
       } else {
         deps.appState.finishSolving(false);
         const firstError = metas

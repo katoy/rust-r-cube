@@ -1,5 +1,6 @@
 import init, { initialize, solve_with_algorithm } from "../pkg/cube_studio";
 import wasmUrl from "../pkg/cube_studio_bg.wasm?url";
+import { centerTurns } from "./center-math";
 import type { Request, Reply, WorkerMessage } from "./model";
 
 const send = (reply: Reply) => self.postMessage(reply);
@@ -43,12 +44,8 @@ function handleSolve(data: Request) {
     const algo = data.algorithm || (is2x2 ? "optimal" : "kociemba");
 
     const centersStr =
-      includeOrientation && data.centerRotations
-        ? data.centerRotations
-            .map((r) =>
-              (((Math.round(r / (Math.PI / 2)) % 4) + 4) % 4).toString(),
-            )
-            .join(",")
+      !is2x2 && includeOrientation && data.centerRotations
+        ? centerTurns(data.centerRotations).join(",")
         : undefined;
     const result = solve_with_algorithm(
       data.state,

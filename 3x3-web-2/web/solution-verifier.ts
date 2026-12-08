@@ -1,4 +1,4 @@
-import { centerTurns, rotateCenters } from "./centers";
+import { centerTurns, rotateCenters } from "./center-math";
 import { SOLVED, type CubeType, type ResultData } from "./model";
 import { isUniformSolved2x2, SOLVED_2X2 } from "./model-2x2";
 import { getMovePerm } from "./permutation-graph";
@@ -25,7 +25,13 @@ export function verifySolutionResult(
   if (
     !Array.isArray(result.moves) ||
     !Array.isArray(result.states) ||
-    typeof result.state !== "string"
+    typeof result.state !== "string" ||
+    typeof result.nodes !== "number" ||
+    !Number.isFinite(result.nodes) ||
+    result.nodes < 0 ||
+    typeof result.elapsed_ms !== "number" ||
+    !Number.isFinite(result.elapsed_ms) ||
+    result.elapsed_ms < 0
   ) {
     throw new Error("解法の検証に失敗しました（必須項目が不足しています）。");
   }
@@ -71,7 +77,8 @@ export function verifySolutionResult(
   let cur = request.state.split("");
   for (let i = 0; i < result.moves.length; i++) {
     const move = result.moves[i];
-    const perm = getMovePerm(cubeType, move);
+    const perm =
+      typeof move === "string" ? getMovePerm(cubeType, move) : undefined;
     if (!perm) {
       throw new Error(
         `解法の検証に失敗しました（未対応の回転記号: ${String(move)}）。`,
@@ -100,7 +107,18 @@ export function verifySolutionResult(
         "解法の検証に失敗しました（3×3 盤面が完成していません）。",
       );
     }
-    if (request.includeOrientation && request.centerRotations) {
+    if (request.includeOrientation && request.centerRotations !== undefined) {
+      if (
+        !Array.isArray(request.centerRotations) ||
+        request.centerRotations.length !== 6 ||
+        !request.centerRotations.every(
+          (v) => typeof v === "number" && Number.isFinite(v),
+        )
+      ) {
+        throw new Error(
+          "解法の検証に失敗しました（センター向き入力が不正です）。",
+        );
+      }
       const finalTurns = centerTurns(
         rotateCenters(request.centerRotations, result.moves),
       );

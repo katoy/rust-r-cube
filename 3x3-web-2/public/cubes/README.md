@@ -145,7 +145,7 @@ for (let seed = 1; seed <= 100; seed++) {
 ### UI での使用（web/main.ts）
 
 ```typescript
-import cubes from '../cubes/solved.json';
+import cubes from '../public/cubes/solved.json';
 
 // ファイルから状態を読み込む
 const loadCubeState = async (filename: string) => {
@@ -167,7 +167,7 @@ document.getElementById("load-superflip")?.addEventListener("click", async () =>
 #[test]
 fn superflip_preset_flips_all_edges_without_moving_pieces() {
     let preset: serde_json::Value =
-        serde_json::from_str(include_str!("../cubes/superflip.json")).unwrap();
+        serde_json::from_str(include_str!("../public/cubes/superflip.json")).unwrap();
     let moves = cube::parse_moves(preset["scramble"].as_str().unwrap()).unwrap();
     let actual = cube::apply(&RawCube::default(), &moves);
     let expected = RawCube { eo: [1; 12], ..RawCube::default() };
@@ -241,7 +241,7 @@ R U R' U' R' F R 2 U' R' U' R U R' F'
 
 2. **README.md に説明セクションを追加**
 
-3. **cubes/ ディレクトリにファイルを保存**
+3. **public/cubes/ ディレクトリにファイルを保存**
 
 4. **UI から参照可能にするか、テストケースに追加**
 

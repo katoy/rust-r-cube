@@ -92,7 +92,7 @@ export const PHASE_LABEL_MAP: Record<string, string> = {
 };
 
 export function getPhaseLabel(name: string): string {
-  if (PHASE_LABEL_MAP[name]) {
+  if (Object.hasOwn(PHASE_LABEL_MAP, name)) {
     return PHASE_LABEL_MAP[name];
   }
   for (const [key, label] of Object.entries(PHASE_LABEL_MAP)) {

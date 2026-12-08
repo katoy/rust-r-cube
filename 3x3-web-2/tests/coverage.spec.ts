@@ -1809,16 +1809,15 @@ test.describe("E2E Coverage with CDP", () => {
             nodes: 0,
           },
         );
-        // 1手移動の正常検算
-        const stateAfterR =
-          "UUFUUFUUFUUUUUUUUURRRRRRRRRLFFDFFDFFDDUDDUDDULLLLLLLLLBBBBBBBB";
-        // 正確な R の適用結果を permutation-graph から取得
-        const { getMovePerm } = await import("/web/permutation-graph.ts");
-        const permR = getMovePerm("3x3", "R")!;
-        const afterR = new Array(54);
-        for (let i = 0; i < 54; i++) afterR[permR[i]] = solved[i];
-        const rApplied = afterR.join("");
-        void stateAfterR;
+        // 1手移動の正常検算（SOLVED に R を適用した既知状態）
+        const rApplied = [
+          "UUFUUFUUF",
+          "RRRRRRRRR",
+          "FFDFFDFFD",
+          "DDBDDBDDB",
+          "LLLLLLLLL",
+          "UBBUBBUBB",
+        ].join("");
         verifySolutionResult(
           {
             state: rApplied,

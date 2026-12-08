@@ -7,6 +7,8 @@ export interface ParsedUrlParams {
   alg?: string;
   cubeType?: CubeType;
   hasInvalidCenters?: boolean;
+  hasInvalidState?: boolean;
+  hasInvalidType?: boolean;
 }
 
 export const VALID_SOLVERS = [
@@ -28,6 +30,8 @@ export function parseUrlParams(search: string): ParsedUrlParams {
   const typeParam = params.get("type");
   if (typeParam === "2x2" || typeParam === "3x3") {
     result.cubeType = typeParam;
+  } else if (typeParam !== null) {
+    result.hasInvalidType = true;
   }
 
   const solverParam = params.get("solver") || params.get("algorithm");
@@ -39,9 +43,13 @@ export function parseUrlParams(search: string): ParsedUrlParams {
   }
 
   const stateParam = params.get("state");
-  if (stateParam && (stateParam.length === 54 || stateParam.length === 24)) {
-    result.state = stateParam;
-    result.cubeType = stateParam.length === 24 ? "2x2" : "3x3";
+  if (stateParam !== null) {
+    if (stateParam.length === 54 || stateParam.length === 24) {
+      result.state = stateParam;
+      result.cubeType = stateParam.length === 24 ? "2x2" : "3x3";
+    } else {
+      result.hasInvalidState = true;
+    }
   }
 
   const centersParam = params.get("centers");

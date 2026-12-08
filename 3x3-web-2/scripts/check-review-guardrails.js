@@ -9,6 +9,7 @@
  * 4. [F5] Service Worker の cache.put で許可リスト（正規化キー）以外が保存キーになっている
  * 5. [F6] Three.js のジオメトリ・マテリアル・テクスチャを生成するのに dispose() が無い
  * 6. [F7] スクリプトが成果物の存在チェックだけでビルドを省略している
+ * 7. [F8] 解法妥当性の独立二重検証ゲート（Rust/TS 出口検証・同根/WASM 非依存）
  */
 
 import fs from "fs";
@@ -19,10 +20,12 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const args = process.argv.slice(2);
 const warnOnly = args.includes("--warn-only");
+const strictMissing = args.includes("--strict-missing");
 const dirArg = args.find((a) => !a.startsWith("--"));
 const rootDir = dirArg
   ? path.resolve(process.cwd(), dirArg)
   : path.resolve(__dirname, "..");
+const requireCoreFiles = !dirArg || strictMissing;
 
 let hasErrors = false;
 let hasWarnings = false;
@@ -61,11 +64,138 @@ function lineOf(content, index) {
   return content.slice(0, index).split("\n").length;
 }
 
+// リテラル（文字列・Rust raw文字列・文字リテラル）またはコメントの終端次の位置を返す（該当しなければ i）
+function skipNonCode(content, i, isRust = false) {
+  const ch = content[i];
+  if (ch === "/" && content[i + 1] === "/") {
+    if (i === 0 || content[i - 1] !== ":") {
+      let j = i + 2;
+      while (j < content.length && content[j] !== "\n") j++;
+      return j;
+    }
+  }
+  if (ch === "/" && content[i + 1] === "*") {
+    let j = i + 2;
+    let depth = 1;
+    while (j < content.length && depth > 0) {
+      if (isRust && content[j] === "/" && content[j + 1] === "*") {
+        depth++;
+        j += 2;
+      } else if (content[j] === "*" && content[j + 1] === "/") {
+        depth--;
+        j += 2;
+      } else {
+        j++;
+      }
+    }
+    return j;
+  }
+  if (isRust && (ch === "r" || (ch === "b" && content[i + 1] === "r"))) {
+    const prev = i > 0 ? content[i - 1] : "";
+    if (!/[A-Za-z0-9_]/.test(prev)) {
+      let j = ch === "b" ? i + 2 : i + 1;
+      let hashes = 0;
+      while (content[j] === "#") {
+        hashes++;
+        j++;
+      }
+      if (content[j] === '"') {
+        j++;
+        while (j < content.length) {
+          if (content[j] === '"') {
+            let h = 0;
+            while (h < hashes && content[j + 1 + h] === "#") h++;
+            if (h === hashes) return j + 1 + hashes;
+          }
+          j++;
+        }
+        return content.length;
+      }
+    }
+  }
+  if (ch === '"') {
+    let j = i + 1;
+    while (j < content.length) {
+      if (content[j] === "\\") {
+        j += 2;
+      } else if (content[j] === '"') {
+        return j + 1;
+      } else {
+        j++;
+      }
+    }
+    return content.length;
+  }
+  if (!isRust && (ch === "'" || ch === "`")) {
+    let j = i + 1;
+    while (j < content.length) {
+      if (content[j] === "\\") {
+        j += 2;
+      } else if (content[j] === ch) {
+        return j + 1;
+      } else {
+        j++;
+      }
+    }
+    return content.length;
+  }
+  if (isRust && ch === "'") {
+    // Rust ライフタイム ('a, 'static) を文字リテラルと誤認しないよう厳密一致のみスキップ
+    const sub = content.slice(i, i + 16);
+    const charMatch =
+      /^'(?:[^'\\\n\r]|\\(?:.|x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]+\}))'/.exec(sub);
+    if (charMatch) {
+      return i + charMatch[0].length;
+    }
+  }
+  return i;
+}
+
+// 行番号を保ったまま // および /* */ コメントを空白に置き換える
+function maskComments(content, isRust = false) {
+  let out = "";
+  let i = 0;
+  while (i < content.length) {
+    const ch = content[i];
+    if (
+      (ch === "/" &&
+        content[i + 1] === "/" &&
+        (i === 0 || content[i - 1] !== ":")) ||
+      (ch === "/" && content[i + 1] === "*")
+    ) {
+      const end = skipNonCode(content, i, isRust);
+      out += content.slice(i, end).replace(/[^\n]/g, " ");
+      i = end;
+      continue;
+    }
+    const next = skipNonCode(content, i, isRust);
+    if (next > i) {
+      out += content.slice(i, next);
+      i = next;
+    } else {
+      out += ch;
+      i++;
+    }
+  }
+  return out;
+}
+
+function stripShellComments(content) {
+  return content.replace(/(^|\s)#[^\n]*/g, (m, prefix) =>
+    prefix.padEnd(m.length, " "),
+  );
+}
+
 // openIndex の開き括弧に対応する閉じ括弧の位置を返す（見つからなければ -1）
-function findMatching(content, openIndex) {
+function findMatching(content, openIndex, isRust = false) {
   const pairs = { "(": ")", "{": "}", "[": "]" };
   const stack = [];
-  for (let i = openIndex; i < content.length; i++) {
+  for (let i = openIndex; i < content.length;) {
+    const next = skipNonCode(content, i, isRust);
+    if (next > i) {
+      i = next;
+      continue;
+    }
     const ch = content[i];
     if (pairs[ch]) {
       stack.push(pairs[ch]);
@@ -73,14 +203,20 @@ function findMatching(content, openIndex) {
       if (stack.pop() !== ch) return -1;
       if (stack.length === 0) return i;
     }
+    i++;
   }
   return -1;
 }
 
 // from 以降の 1 文（深さ 0 の ; まで）または 1 ブロック（深さ 0 に戻る } まで）を返す
-function extractStatement(content, from) {
+function extractStatement(content, from, isRust = false) {
   let depth = 0;
-  for (let i = from; i < content.length; i++) {
+  for (let i = from; i < content.length;) {
+    const next = skipNonCode(content, i, isRust);
+    if (next > i) {
+      i = next;
+      continue;
+    }
     const ch = content[i];
     if (ch === "(" || ch === "{" || ch === "[") {
       depth++;
@@ -91,27 +227,52 @@ function extractStatement(content, from) {
     } else if (ch === ";" && depth === 0) {
       return content.slice(from, i + 1);
     }
+    i++;
   }
   return content.slice(from);
 }
 
-// 行番号を保ったまま // 行コメントを空白に置き換える（URL 等の "://" は対象外）
-function stripLineComments(content) {
-  return content.replace(/(^|[^:])\/\/[^\n]*/g, (m, prefix) =>
-    prefix.padEnd(m.length, " "),
-  );
-}
-
-// #[cfg(test)] が付いたテストモジュールを行番号を保ったまま空白化する
+// #[cfg(test)] が付いたテスト要素（ブロックまたは ; 終端文）を行番号を保ったまま空白化する
 function maskRustTestModules(content) {
   let masked = content;
   const re = /#\[cfg\(test\)\]/g;
   let m;
   while ((m = re.exec(masked)) !== null) {
-    const open = masked.indexOf("{", m.index);
-    if (open === -1) break;
-    const close = findMatching(masked, open);
-    const end = close === -1 ? masked.length : close + 1;
+    let i = m.index + m[0].length;
+    let end = masked.length;
+    let depth = 0;
+    while (i < masked.length) {
+      const next = skipNonCode(masked, i, true);
+      if (next > i) {
+        i = next;
+        continue;
+      }
+      const ch = masked[i];
+      if (ch === "#" && masked[i + 1] === "[" && depth === 0) {
+        const closeAttr = findMatching(masked, i + 1, true);
+        if (closeAttr !== -1) {
+          i = closeAttr + 1;
+          continue;
+        }
+      }
+      if (ch === ";" && depth === 0) {
+        end = i + 1;
+        break;
+      }
+      if (ch === "{") {
+        if (depth === 0) {
+          const close = findMatching(masked, i, true);
+          end = close === -1 ? masked.length : close + 1;
+          break;
+        }
+        depth++;
+      } else if (ch === "(" || ch === "[") {
+        depth++;
+      } else if (ch === ")" || ch === "]" || ch === "}") {
+        depth = Math.max(0, depth - 1);
+      }
+      i++;
+    }
     masked =
       masked.slice(0, m.index) +
       masked.slice(m.index, end).replace(/[^\n]/g, " ") +
@@ -140,17 +301,21 @@ function checkRustDebugAssertions() {
     const relPath = path.relative(rootDir, filePath);
     if (isRustTestFile(relPath)) continue;
     const content = maskRustTestModules(
-      stripLineComments(fs.readFileSync(filePath, "utf-8")),
+      maskComments(fs.readFileSync(filePath, "utf-8"), true),
     );
 
-    const cfgRe = /#\[cfg\(([^\]]*)\)\]|\bcfg!\s*\(((?:[^()]|\([^()]*\))*)\)/g;
+    const cfgRe =
+      /#\[cfg(?:_attr)?\(([^\]]*)\)\]|\bcfg!\s*\(((?:[^()]|\([^()]*\))*)\)/g;
     let m;
     while ((m = cfgRe.exec(content)) !== null) {
       const cond = m[1] ?? m[2] ?? "";
-      if (!/\bdebug_assertions\b/.test(cond) || /\bnot\s*\(/.test(cond)) {
+      if (
+        !/\bdebug_assertions\b/.test(cond) ||
+        /\bnot\s*\(\s*debug_assertions\s*\)/.test(cond)
+      ) {
         continue;
       }
-      const statement = extractStatement(content, m.index + m[0].length);
+      const statement = extractStatement(content, m.index + m[0].length, true);
       if (/\bErr\s*\(|\?\s*[;),]|assert|verify|validate/.test(statement)) {
         reportError(
           "F1-RELEASE-VERIFICATION",
@@ -164,7 +329,7 @@ function checkRustDebugAssertions() {
     const assertRe = /\bdebug_assert(?:_eq|_ne)?!\s*\(/g;
     while ((m = assertRe.exec(content)) !== null) {
       const open = m.index + m[0].length - 1;
-      const close = findMatching(content, open);
+      const close = findMatching(content, open, true);
       const argsText = content.slice(
         open + 1,
         close === -1 ? undefined : close,
@@ -194,7 +359,7 @@ function checkFileReadOrder() {
     const relPath = path.relative(rootDir, filePath);
     const raw = fs.readFileSync(filePath, "utf-8");
     const rawLines = raw.split("\n");
-    const content = stripLineComments(raw);
+    const content = maskComments(raw, false);
     const lines = content.split("\n");
 
     for (const pattern of readPatterns) {
@@ -203,11 +368,11 @@ function checkFileReadOrder() {
       while ((m = pattern.exec(content)) !== null) {
         const lineNo = lineOf(content, m.index);
         if (rawLines[lineNo - 1].includes("// ignore-guardrail")) continue;
-        // 同じ関数の直前で .size チェックがあるか確認
+        // 同じ関数の直前で file.size 等のプロパティ .size チェックがあるか確認
         const lookbehind = lines
           .slice(Math.max(0, lineNo - 16), lineNo - 1)
           .join("\n");
-        if (!lookbehind.includes(".size")) {
+        if (!/[A-Za-z0-9_$\])]\s*\.size\b/.test(lookbehind)) {
           reportError(
             "F3-FILE-SIZE-FIRST",
             relPath,
@@ -222,11 +387,10 @@ function checkFileReadOrder() {
 
 // 3. パス正規化の index.html 考慮 [F4]
 function checkPathNormalization() {
-  const targetFiles = ["web/main.ts", "web/storage-key.ts"];
-  for (const relPath of targetFiles) {
-    const fullPath = path.join(rootDir, relPath);
-    if (!fs.existsSync(fullPath)) continue;
-    const content = fs.readFileSync(fullPath, "utf-8");
+  const files = getFilesRecursively(path.join(rootDir, "web"), ".ts");
+  for (const fullPath of files) {
+    const relPath = path.relative(rootDir, fullPath);
+    const content = maskComments(fs.readFileSync(fullPath, "utf-8"), false);
     const lines = content.split("\n");
 
     for (let i = 0; i < lines.length; i++) {
@@ -271,7 +435,7 @@ function firstArgument(argsText) {
 function checkServiceWorkerCache() {
   const swPath = path.join(rootDir, "public/sw.js");
   if (!fs.existsSync(swPath)) return;
-  const content = stripLineComments(fs.readFileSync(swPath, "utf-8"));
+  const content = maskComments(fs.readFileSync(swPath, "utf-8"), false);
 
   // 許可リストのキーは <url>.origin + <url>.pathname（クエリ無し）で定義されていること
   const defRe = /\bcanonicalKey\s*=(?!=)\s*([^;]*);/g;
@@ -326,10 +490,10 @@ function checkThreeDispose() {
   const webDir = path.join(rootDir, "web");
   const files = getFilesRecursively(webDir, ".ts");
   const createRe =
-    /new\s+THREE\.(?:\w*Geometry|\w*Material|\w*Texture|WebGLRenderer)\s*\(/;
+    /new\s+(?:THREE\.)?(?:\w*Geometry|\w*Material|\w*Texture|WebGLRenderer)\s*\(/;
   for (const filePath of files) {
     const relPath = path.relative(rootDir, filePath);
-    const content = stripLineComments(fs.readFileSync(filePath, "utf-8"));
+    const content = maskComments(fs.readFileSync(filePath, "utf-8"), false);
     const m = createRe.exec(content);
     if (m && !/\.dispose\s*\(/.test(content)) {
       reportError(
@@ -357,10 +521,13 @@ function checkArtifactFreshness() {
   const existenceRe = /existsSync\s*\(|\[\s*!?\s*-[efsd]\s/;
   const buildRe =
     /npm run (?:build|wasm)|wasm-pack|\[\s*"run",\s*"(?:build|wasm)"/;
-  const freshnessRe = /checkInputsFreshness|\s-nt\s|\s-newer\s/;
+  const freshnessRe = /checkInputsFreshness\s*\(|\s-nt\s|\s-newer\s/;
   for (const filePath of candidates) {
     const relPath = path.relative(rootDir, filePath);
-    const content = fs.readFileSync(filePath, "utf-8");
+    const raw = fs.readFileSync(filePath, "utf-8");
+    const content = filePath.endsWith(".sh")
+      ? stripShellComments(raw)
+      : maskComments(raw, false);
     if (freshnessRe.test(content)) continue;
     const lines = content.split("\n");
     for (let i = 0; i < lines.length; i++) {
@@ -378,79 +545,203 @@ function checkArtifactFreshness() {
   }
 }
 
+function resolveLocalTsImport(fromFile, spec) {
+  if (!spec.startsWith("./") && !spec.startsWith("../")) return null;
+  const base = path.resolve(path.dirname(fromFile), spec);
+  const candidates = [
+    base,
+    `${base}.ts`,
+    `${base}.js`,
+    path.join(base, "index.ts"),
+    path.join(base, "index.js"),
+  ];
+  for (const c of candidates) {
+    if (fs.existsSync(c) && fs.statSync(c).isFile()) return c;
+  }
+  return null;
+}
+
 // 7. 解法妥当性の独立二重検証ゲート [F8]
 // Rust・TS 双方の最終出口に独立検算器が存在し、内部探索モデル / WASM へ同根依存しないことを検査
 function checkSolutionVerificationGate() {
   const libPath = path.join(rootDir, "src/lib.rs");
-  if (fs.existsSync(libPath)) {
-    const content = stripLineComments(fs.readFileSync(libPath, "utf-8"));
-    if (!content.includes("verifier::verify_result_data(")) {
+  if (!fs.existsSync(libPath)) {
+    if (requireCoreFiles) {
       reportError(
         "F8-SOLUTION-VERIFICATION-GATE",
         "src/lib.rs",
         1,
-        "solve_state_with_algorithm の出口に verifier::verify_result_data( による独立検算がありません。",
+        "必須ファイル src/lib.rs が見つかりません。",
+      );
+    }
+  } else {
+    const content = maskRustTestModules(
+      maskComments(fs.readFileSync(libPath, "utf-8"), true),
+    );
+    const discarded = /let\s+_\s*=\s*verifier::verify_result_data\s*\(/.exec(
+      content,
+    );
+    if (discarded) {
+      reportError(
+        "F8-SOLUTION-VERIFICATION-GATE",
+        "src/lib.rs",
+        lineOf(content, discarded.index),
+        "verifier::verify_result_data の戻り値が破棄されています（? で失敗を伝播してください）。",
+      );
+    }
+    const calls = content.match(/verifier::verify_result_data\s*\(/g) ?? [];
+    if (calls.length < 2) {
+      reportError(
+        "F8-SOLUTION-VERIFICATION-GATE",
+        "src/lib.rs",
+        1,
+        "solve_state_with_algorithm の全出口（既完成・通常探索）に verifier::verify_result_data( による独立検算が必要です。",
       );
     }
   }
 
   const c2x2ModPath = path.join(rootDir, "src/c2x2/mod.rs");
-  if (fs.existsSync(c2x2ModPath)) {
-    const content = stripLineComments(fs.readFileSync(c2x2ModPath, "utf-8"));
-    if (!content.includes("verifier::verify_result_data(")) {
+  if (!fs.existsSync(c2x2ModPath)) {
+    if (requireCoreFiles) {
       reportError(
         "F8-SOLUTION-VERIFICATION-GATE",
         "src/c2x2/mod.rs",
         1,
-        "2x2 ソルバーの出口に verifier::verify_result_data( による独立検算がありません。",
+        "必須ファイル src/c2x2/mod.rs が見つかりません。",
+      );
+    }
+  } else {
+    const content = maskRustTestModules(
+      maskComments(fs.readFileSync(c2x2ModPath, "utf-8"), true),
+    );
+    const discarded = /let\s+_\s*=\s*verifier::verify_result_data\s*\(/.exec(
+      content,
+    );
+    if (discarded) {
+      reportError(
+        "F8-SOLUTION-VERIFICATION-GATE",
+        "src/c2x2/mod.rs",
+        lineOf(content, discarded.index),
+        "verifier::verify_result_data の戻り値が破棄されています（? で失敗を伝播してください）。",
+      );
+    }
+    if (!/verifier::verify_result_data\s*\(/.test(content)) {
+      reportError(
+        "F8-SOLUTION-VERIFICATION-GATE",
+        "src/c2x2/mod.rs",
+        1,
+        "2x2 ソルバーの本番出口に verifier::verify_result_data( による独立検算がありません。",
       );
     }
   }
 
   const verifierRsPath = path.join(rootDir, "src/verifier.rs");
-  if (fs.existsSync(verifierRsPath)) {
-    const content = maskRustTestModules(
-      stripLineComments(fs.readFileSync(verifierRsPath, "utf-8")),
-    );
-    const forbiddenRe =
-      /\b(?:crate::coord|crate::c3x3|crate::c2x2|RawCube|move_cube_18)\b/;
-    const m = forbiddenRe.exec(content);
-    if (m) {
+  if (!fs.existsSync(verifierRsPath)) {
+    if (requireCoreFiles) {
       reportError(
         "F8-SOLUTION-VERIFICATION-GATE",
         "src/verifier.rs",
-        lineOf(content, m.index),
-        `独立検算器 src/verifier.rs が内部探索モデル (${m[0]}) に依存しています（同根依存禁止）。`,
+        1,
+        "必須ファイル src/verifier.rs が見つかりません。",
       );
+    }
+  } else {
+    const content = maskRustTestModules(
+      maskComments(fs.readFileSync(verifierRsPath, "utf-8"), true),
+    );
+    // ホワイトリスト方式: crate::ResultData 以外の内部探索モジュール / super:: 参照をすべて禁止
+    const depRe = /\b(?:crate|super)\s*::\s*(?:\{[^}]*\}|[A-Za-z_]\w*)/g;
+    let m;
+    while ((m = depRe.exec(content)) !== null) {
+      if (!/^crate\s*::\s*ResultData$/.test(m[0].trim())) {
+        reportError(
+          "F8-SOLUTION-VERIFICATION-GATE",
+          "src/verifier.rs",
+          lineOf(content, m.index),
+          `独立検算器 src/verifier.rs は crate::ResultData 以外の内部モジュール (${m[0]}) に依存してはいけません（同根依存禁止）。`,
+        );
+      }
     }
   }
 
   const solverClientPath = path.join(rootDir, "web/solver-client.ts");
-  if (fs.existsSync(solverClientPath)) {
-    const content = stripLineComments(
-      fs.readFileSync(solverClientPath, "utf-8"),
-    );
-    if (!content.includes("verifySolutionResult(")) {
+  if (!fs.existsSync(solverClientPath)) {
+    if (requireCoreFiles) {
       reportError(
         "F8-SOLUTION-VERIFICATION-GATE",
         "web/solver-client.ts",
         1,
-        "SolverClient の応答受付時に verifySolutionResult( による独立検証が行われていません。",
+        "必須ファイル web/solver-client.ts が見つかりません。",
+      );
+    }
+  } else {
+    const content = maskComments(
+      fs.readFileSync(solverClientPath, "utf-8"),
+      false,
+    );
+    const verifyIdx = content.indexOf("verifySolutionResult(");
+    const resolveIdx = content.indexOf("pending.resolve(");
+    if (verifyIdx === -1 || resolveIdx === -1 || verifyIdx > resolveIdx) {
+      reportError(
+        "F8-SOLUTION-VERIFICATION-GATE",
+        "web/solver-client.ts",
+        1,
+        "SolverClient の応答受付時に pending.resolve( より前で verifySolutionResult( を実行する必要があります。",
       );
     }
   }
 
   const tsVerifierPath = path.join(rootDir, "web/solution-verifier.ts");
-  if (fs.existsSync(tsVerifierPath)) {
-    const content = stripLineComments(fs.readFileSync(tsVerifierPath, "utf-8"));
-    const wasmMatch = /pkg\/cube_studio/.exec(content);
-    if (wasmMatch) {
+  if (!fs.existsSync(tsVerifierPath)) {
+    if (requireCoreFiles) {
       reportError(
         "F8-SOLUTION-VERIFICATION-GATE",
         "web/solution-verifier.ts",
-        lineOf(content, wasmMatch.index),
-        "TypeScript 独立検算器 web/solution-verifier.ts は WASM (pkg/cube_studio) に依存してはいけません。",
+        1,
+        "必須ファイル web/solution-verifier.ts が見つかりません。",
       );
+    }
+  } else {
+    const visited = new Set();
+    const queue = [tsVerifierPath];
+    const forbiddenSpecRe =
+      /(?:pkg\/cube_studio|\.wasm\b|solver-client|solver\.worker)/;
+    const importRe =
+      /(?:import|export)\s+(?:[^'"]*?\s+from\s+)?["']([^"']+)["']|import\s*\(\s*["']([^"']+)["']\s*\)/g;
+    while (queue.length > 0) {
+      const current = queue.shift();
+      if (visited.has(current)) continue;
+      visited.add(current);
+      const relCurrent = path.relative(rootDir, current);
+      const content = maskComments(fs.readFileSync(current, "utf-8"), false);
+      const directForbidden = forbiddenSpecRe.exec(content);
+      if (directForbidden) {
+        reportError(
+          "F8-SOLUTION-VERIFICATION-GATE",
+          relCurrent,
+          lineOf(content, directForbidden.index),
+          `TypeScript 独立検算器 (${relCurrent}) またはその依存先が WASM / Solver (${directForbidden[0]}) に依存してはいけません。`,
+        );
+      }
+      importRe.lastIndex = 0;
+      let im;
+      while ((im = importRe.exec(content)) !== null) {
+        const spec = im[1] || im[2];
+        if (!spec) continue;
+        if (forbiddenSpecRe.test(spec)) {
+          reportError(
+            "F8-SOLUTION-VERIFICATION-GATE",
+            relCurrent,
+            lineOf(content, im.index),
+            `TypeScript 独立検算器 (${relCurrent}) が WASM / Solver (${spec}) を参照しています。`,
+          );
+          continue;
+        }
+        const resolved = resolveLocalTsImport(current, spec);
+        if (resolved && !visited.has(resolved)) {
+          queue.push(resolved);
+        }
+      }
     }
   }
 }

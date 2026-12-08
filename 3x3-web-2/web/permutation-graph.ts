@@ -239,8 +239,8 @@ function buildGraphLayout(n: 2 | 3): GraphLayout {
     }
   }
 
-  const faceCenters: Record<string, [number, number]> = {};
-  const activeCircleIndexByFace: Record<string, number> = {};
+  const faceCenters: Record<string, [number, number]> = Object.create(null);
+  const activeCircleIndexByFace: Record<string, number> = Object.create(null);
   for (const face of FACES) {
     const fn = FACE_NORMAL[face];
     const normalIdx = fn.findIndex((v) => v !== 0);
@@ -297,8 +297,8 @@ function buildGraphLayout(n: 2 | 3): GraphLayout {
     maxY = Math.max(maxY, c.cy + c.r);
   }
 
-  const moves: Record<string, readonly GraphMotion[]> = {};
-  const perms: Record<string, readonly number[]> = {};
+  const moves: Record<string, readonly GraphMotion[]> = Object.create(null);
+  const perms: Record<string, readonly number[]> = Object.create(null);
   for (const face of FACES) {
     const fn = FACE_NORMAL[face];
     const axisName = AXES[fn.findIndex((v) => v !== 0)];
@@ -426,7 +426,9 @@ export function getMovePerm(
   cubeType: CubeType,
   move: string,
 ): readonly number[] | undefined {
-  return getGraphLayout(cubeType).perms[move];
+  if (typeof move !== "string") return undefined;
+  const perms = getGraphLayout(cubeType).perms;
+  return Object.hasOwn(perms, move) ? perms[move] : undefined;
 }
 
 function createSvgEl<K extends keyof SVGElementTagNameMap>(
@@ -651,7 +653,9 @@ export class PermutationGraph {
     duration: number,
   ): Promise<void> {
     this.finish();
-    const motions = this.layout.moves[move];
+    const motions = Object.hasOwn(this.layout.moves, move)
+      ? this.layout.moves[move]
+      : undefined;
     if (duration <= 0 || !motions) {
       this.show(toState);
       return;

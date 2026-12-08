@@ -28,13 +28,13 @@
     "check": "npm run check:guardrails && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test --release && npm run format:check && npm run build && npm run generate-test-images && npm test"
   },
   "dependencies": {
-    "three": "0.186.0"
+    "three": "0.187.0"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.13.0",
     "@playwright/test": "1.63.0",
     "@types/node": "22.20.7",
-    "@types/three": "0.186.0",
+    "@types/three": "0.187.0",
     "canvas": "^3.2.3",
     "prettier": "3.9.6",
     "typescript": "7.0.2",

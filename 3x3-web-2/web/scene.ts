@@ -186,7 +186,7 @@ export class CubeScene {
     this.controls.enablePan = true;
     this.controls.enableDamping = true;
     this.controls.minDistance = 6;
-    this.controls.maxDistance = 15;
+    this.controls.maxDistance = 25;
     this.controls.minPolarAngle = 0.12;
     this.controls.maxPolarAngle = Math.PI - 0.12;
 

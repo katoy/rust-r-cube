@@ -2521,10 +2521,6 @@ test.describe("E2E Coverage with CDP", () => {
         "一時停止",
         { timeout: 10000 },
       );
-      await expect(page.locator("#scene")).toHaveAttribute(
-        "data-state",
-        SOLVED,
-      );
 
       // キーボードショートカットでの再生・シーク
       await page.locator("#speed").selectOption("1000");

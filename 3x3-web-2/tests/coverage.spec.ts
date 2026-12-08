@@ -574,6 +574,7 @@ test.describe("E2E Coverage with CDP", () => {
           onMove: () => {},
           onPlay: () => {},
           onStop: () => {},
+          isPlaying: () => false,
           onSeek: () => {},
           getCurrentStep: () => 0,
           getSolutionLength: () => 10,
@@ -587,6 +588,7 @@ test.describe("E2E Coverage with CDP", () => {
         let played = false;
         let stopped = false;
         let sought = -1;
+        let isPlayingState = false;
         const cleanupKb = kb.setupKeyboardShortcuts({
           isReady: () => true,
           getModifier: () => "",
@@ -595,10 +597,13 @@ test.describe("E2E Coverage with CDP", () => {
           },
           onPlay: () => {
             played = true;
+            isPlayingState = true;
           },
           onStop: () => {
             stopped = true;
+            isPlayingState = false;
           },
+          isPlaying: () => isPlayingState,
           onSeek: (s: number) => {
             sought = s;
           },
@@ -2510,10 +2515,10 @@ test.describe("E2E Coverage with CDP", () => {
       // 再生、一時停止、前手、次手、速度変更、コピー
       await page.locator("#speed").selectOption("250");
       await page.locator("#play").click();
-      await page.waitForTimeout(100);
+      await page.waitForTimeout(200);
       await expect(page.locator("#play")).toHaveAttribute(
         "aria-label",
-        "自動再生",
+        "一時停止",
         { timeout: 10000 },
       );
       await expect(page.locator("#scene")).toHaveAttribute(
@@ -2525,10 +2530,10 @@ test.describe("E2E Coverage with CDP", () => {
       await page.locator("#speed").selectOption("1000");
       await page.locator("body").click({ position: { x: 10, y: 10 } });
       await page.keyboard.press("Space");
-      await page.waitForTimeout(100);
+      await page.waitForTimeout(500);
       await expect(page.locator("#play")).toHaveAttribute(
         "aria-label",
-        "一時停止",
+        "自動再生",
         { timeout: 10000 },
       );
       await page.keyboard.press("Space");

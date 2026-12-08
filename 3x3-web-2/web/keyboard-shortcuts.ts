@@ -7,6 +7,7 @@ export interface KeyboardShortcutsOptions {
   onMove: (move: string) => void | Promise<void>;
   onPlay: () => void | Promise<void>;
   onStop: () => void;
+  isPlaying: () => boolean;
   onSeek: (step: number, animate?: boolean) => void | Promise<void>;
   getCurrentStep: () => number;
   getSolutionLength: () => number | undefined;
@@ -60,7 +61,11 @@ export function setupKeyboardShortcuts(
       !(event.target instanceof HTMLButtonElement)
     ) {
       event.preventDefault();
-      void options.onPlay();
+      if (options.isPlaying()) {
+        options.onStop();
+      } else {
+        void options.onPlay();
+      }
     } else if (
       (event.key === "ArrowLeft" || event.key === "ArrowRight") &&
       options.getSolutionLength() !== undefined &&

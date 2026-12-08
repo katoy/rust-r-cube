@@ -624,6 +624,7 @@ setupKeyboardShortcuts({
     void playback.play();
   },
   onStop: () => playback.stop(),
+  isPlaying: () => playback.isPlaying(),
   onSeek: (step, animate) => {
     if (appState.isSolving()) return;
     void playback.seek(step, animate);

@@ -16,6 +16,22 @@ updates:
       prefix: "chore"
       include: "scope"
 
+  # npm dependencies (3x3-web-2)
+  - package-ecosystem: "npm"
+    directory: "/3x3-web-2"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    reviewers:
+      - "katoy"
+    labels:
+      - "dependencies"
+      - "npm"
+    commit-message:
+      prefix: "chore"
+      include: "scope"
+
   # GitHub Actions
   - package-ecosystem: "github-actions"
     directory: "/"

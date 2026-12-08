@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { checkInputsFreshness } from "../scripts/build-manifest.js";
+import { waitForAnimationFrames } from "./test-utils";
 
 const getTestImagePath = (name: string, view: "A" | "B") =>
   path.resolve(
@@ -117,6 +118,7 @@ test.describe("011a7b9 レビュー指摘点 (F1〜F4) 回帰テスト", () => {
     });
 
     // 1. 完成状態の取得を開始（遅延・保留）
+    const oldResp = page.waitForResponse("**/cubes/solved.json");
     await page
       .locator("#preset-buttons button")
       .filter({ hasText: "完成状態" })
@@ -140,7 +142,8 @@ test.describe("011a7b9 レビュー指摘点 (F1〜F4) 回帰テスト", () => {
 
     // 3. 保留していた旧リクエストへ HTTP 503 を返却
     releaseOld();
-    await page.waitForTimeout(300);
+    await oldResp;
+    await waitForAnimationFrames(page, 2);
 
     // 旧リクエストのエラーによって新リクエストの成功表示が上書きされないこと
     const statusAfterOldRelease = await page
@@ -182,6 +185,7 @@ test.describe("011a7b9 レビュー指摘点 (F1〜F4) 回帰テスト", () => {
     });
 
     // 1. 完成状態の取得を開始（遅延・保留）
+    const oldResp = page.waitForResponse("**/cubes/solved.json");
     await page
       .locator("#preset-buttons button")
       .filter({ hasText: "完成状態" })
@@ -203,7 +207,8 @@ test.describe("011a7b9 レビュー指摘点 (F1〜F4) 回帰テスト", () => {
 
     // 3. 保留していた旧リクエスト（完成状態: 成功）を解放
     releaseOld();
-    await page.waitForTimeout(300);
+    await oldResp;
+    await waitForAnimationFrames(page, 2);
 
     // 後から届いた古い成功リクエストによって、最新の失敗状態が上書きされないこと
     const statusAfterOldRelease = await page
@@ -250,7 +255,9 @@ test.describe("011a7b9 レビュー指摘点 (F1〜F4) 回帰テスト", () => {
     fs.writeFileSync(tempTextFile, "not an image content");
     try {
       await page.locator("#camera-file-a").setInputFiles(tempTextFile);
-      await page.waitForTimeout(300);
+      await expect(page.locator("#camera-error")).toContainText(
+        "読み込めませんでした",
+      );
 
       // 読込失敗時も画像Aの面は失効し、3/6面で適用不可であること
       await expect(page.locator("#camera-progress")).toContainText("3 / 6 面");

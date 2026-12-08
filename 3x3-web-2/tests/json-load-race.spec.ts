@@ -36,9 +36,10 @@ async function prepareDelayedReads(page: Page) {
         handleChange.call(this, event),
       );
     };
-    const initial = window.cube_store.getState();
+    const initial = window.cube_store!.getState();
     const stateAfter = (move: string) =>
-      JSON.parse(window.cube_studio.apply_moves(initial, move)).state as string;
+      JSON.parse(window.cube_studio!.apply_moves(initial, move))
+        .state as string;
     return { initial, older: stateAfter("R"), newer: stateAfter("U") };
   });
 }
@@ -80,7 +81,7 @@ test.describe("JSON file selection races", () => {
 
       for (const name of order) await completeRead(page, name);
 
-      expect(await page.evaluate(() => window.cube_store.getState())).toBe(
+      expect(await page.evaluate(() => window.cube_store!.getState())).toBe(
         states.newer,
       );
       await expect(page.locator("#message")).toHaveText(message ?? "");
@@ -106,11 +107,11 @@ test.describe("JSON file selection races", () => {
           .evaluate((input: HTMLInputElement) => input.files?.[0]?.name),
       )
       .toBe("newer.json");
-    expect(await page.evaluate(() => window.cube_store.getState())).toBe(
+    expect(await page.evaluate(() => window.cube_store!.getState())).toBe(
       states.initial,
     );
     await completeRead(page, "newer.json");
-    expect(await page.evaluate(() => window.cube_store.getState())).toBe(
+    expect(await page.evaluate(() => window.cube_store!.getState())).toBe(
       states.newer,
     );
   });
@@ -122,12 +123,14 @@ test.describe("JSON file selection races", () => {
     await selectFile(page, "newer.json", states.newer);
     await page.locator("#reduced-motion").check();
     await page.locator('button[data-move="R"]').click();
-    const manualState = await page.evaluate(() => window.cube_store.getState());
+    const manualState = await page.evaluate(() =>
+      window.cube_store!.getState(),
+    );
     expect(manualState).toBe(states.older);
 
     await completeRead(page, "newer.json");
 
-    expect(await page.evaluate(() => window.cube_store.getState())).toBe(
+    expect(await page.evaluate(() => window.cube_store!.getState())).toBe(
       manualState,
     );
     await expect(page.locator("#message")).toContainText(

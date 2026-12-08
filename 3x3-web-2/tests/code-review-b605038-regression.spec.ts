@@ -19,7 +19,7 @@ test.describe("b605038 レビュー指摘点 (F1〜F5) 回帰テスト", () => {
     await page.locator("#move-list button").first().waitFor();
 
     // タイムラインで 5手目へシーク
-    await page.evaluate(() => window.__cube_main_debug__?.seek(5, false));
+    await page.evaluate(() => window.__cube_main_debug__?.seek?.(5, false));
     const stateAtStep5 = await page.evaluate(() =>
       window.__cube_main_debug__?.store?.getState(),
     );
@@ -45,7 +45,7 @@ test.describe("b605038 レビュー指摘点 (F1〜F5) 回帰テスト", () => {
 
     // さらに、完成局面まで進めてから解法を閉じた際、完成局面が保持され、Undo で元のスクランブル局面に戻れること
     await page.evaluate(
-      (len) => window.__cube_main_debug__?.seek(len, false),
+      (len) => window.__cube_main_debug__?.seek?.(len, false),
       solution2!.moves.length,
     );
     await page.locator("#solution-close").click();
@@ -84,7 +84,7 @@ test.describe("b605038 レビュー指摘点 (F1〜F5) 回帰テスト", () => {
 
     // 1手手動回転して履歴を作る
     await page.locator('button[data-move="R"]').click();
-    await page.waitForTimeout(300);
+    await expect(page.locator("#undo")).toBeEnabled();
 
     // ソルバーアルゴリズムを Korf (IDA*) にして探索開始（時間のかかる探索）
     await page.locator("#solver-algorithm").selectOption("korf");
@@ -129,7 +129,7 @@ test.describe("b605038 レビュー指摘点 (F1〜F5) 回帰テスト", () => {
       await page
         .locator(`#${id}`)
         .evaluate((button: HTMLButtonElement) =>
-          button.onclick?.call(button, new MouseEvent("click")),
+          button.onclick?.call(button, new PointerEvent("click")),
         );
       await expect(page.locator("#message")).toContainText("探索中");
       await expect(page.locator("#editor")).toBeHidden();
@@ -152,11 +152,14 @@ test.describe("b605038 レビュー指摘点 (F1〜F5) 回帰テスト", () => {
 
     // 自動再生を開始
     await page.locator("#play").click();
-    await page.waitForTimeout(100);
+    await expect(page.locator("#play")).toHaveAttribute(
+      "aria-label",
+      "一時停止",
+    );
 
     // 再生中に #undo をクリック
     await page.locator("#undo").click();
-    await page.waitForTimeout(400);
+    await expect(page.locator("#solution-content")).toBeHidden();
 
     // 再度 solve して解法を取得
     await page.locator("#solve").click();

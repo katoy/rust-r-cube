@@ -131,8 +131,9 @@ test.describe("R02 & R10: Camera Lifecycle and Decode Generation", () => {
         await p2;
         // file2 完了時点で imageA は file2 (20x20)
         // ここで遅延していた file1 の onload を発火させる
-        if (firstImageOnload) {
-          firstImageOnload();
+        const triggerOnload = firstImageOnload as (() => void) | null;
+        if (triggerOnload) {
+          triggerOnload();
         }
         await p1;
       } finally {

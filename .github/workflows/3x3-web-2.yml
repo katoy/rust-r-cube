@@ -47,6 +47,22 @@ jobs:
           targets: wasm32-unknown-unknown
           components: rustfmt, clippy
 
+      - name: Cache Cargo registry
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/registry/index
+          key: ${{ runner.os }}-cargo-registry-3x3-web-2-${{ hashFiles('3x3-web-2/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-registry-3x3-web-2-
+
+      - name: Cache Cargo build
+        uses: actions/cache@v4
+        with:
+          path: 3x3-web-2/target
+          key: ${{ runner.os }}-cargo-build-3x3-web-2-${{ hashFiles('3x3-web-2/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-build-3x3-web-2-
+
       - name: Install wasm-pack
         uses: jetli/wasm-pack-action@v0.4.0
         with:

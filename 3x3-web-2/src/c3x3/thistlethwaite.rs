@@ -1,3 +1,4 @@
+use super::redundant;
 use crate::coord::{move_cube_18, rank_perm8, unrank_perm8, RawCube};
 use crate::cube::apply;
 use crate::tables::{MoveTable, PruningTable, PHASE2_MOVES};
@@ -650,10 +651,6 @@ fn verify_thistle_solved(c: &RawCube) -> Result<(), String> {
         return Err("Thistlethwaite解法の検証に失敗しました。".to_string());
     }
     Ok(())
-}
-
-fn redundant(face: usize, last: usize) -> bool {
-    face == last || ((3..6).contains(&last) && face + 3 == last)
 }
 
 #[cfg(test)]

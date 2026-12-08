@@ -1,7 +1,6 @@
 import { centerTurns, rotateCenters } from "./center-math";
-import { SOLVED, type CubeType, type ResultData } from "./model";
-import { isUniformSolved2x2, SOLVED_2X2 } from "./model-2x2";
-import { getMovePerm } from "./permutation-graph";
+import { isCubeSolved, type CubeType, type ResultData } from "./model";
+import { getMovePerm } from "./sticker-perm";
 
 export interface VerifySolutionRequest {
   state: string;
@@ -102,7 +101,7 @@ export function verifySolutionResult(
   }
 
   if (cubeType === "3x3") {
-    if (finalState !== SOLVED) {
+    if (!isCubeSolved(finalState, "3x3", true)) {
       throw new Error(
         "解法の検証に失敗しました（3×3 盤面が完成していません）。",
       );
@@ -129,10 +128,7 @@ export function verifySolutionResult(
       }
     }
   } else {
-    const solved = request.includeOrientation
-      ? finalState === SOLVED_2X2
-      : isUniformSolved2x2(finalState);
-    if (!solved) {
+    if (!isCubeSolved(finalState, "2x2", request.includeOrientation)) {
       throw new Error(
         "解法の検証に失敗しました（2×2 盤面が完成していません）。",
       );

@@ -1,5 +1,5 @@
 export const FACES = "URFDLB";
-import { CORNERS_2X2, SOLVED_2X2 } from "./model-2x2";
+import { CORNERS_2X2, isUniformSolved2x2, SOLVED_2X2 } from "./model-2x2";
 export { SOLVED_2X2 } from "./model-2x2";
 
 export const SOLVED_3X3 = [...FACES].map((f) => f.repeat(9)).join("");
@@ -52,6 +52,19 @@ export function getStickerCount(type: CubeType): number {
 
 export function getGridSize(type: CubeType): number {
   return type === "2x2" ? 2 : 3;
+}
+
+export function isCubeSolved(
+  state: string,
+  cubeType: CubeType,
+  includeOrientation: boolean,
+): boolean {
+  if (cubeType === "2x2") {
+    return includeOrientation
+      ? state === SOLVED_2X2
+      : state === SOLVED_2X2 || isUniformSolved2x2(state);
+  }
+  return state === SOLVED_3X3;
 }
 
 export type SolverAlgorithm =
@@ -184,15 +197,16 @@ export interface CellArrowInfo {
   pieceIndices: number[];
 }
 
-type Vec3 = [number, number, number];
-const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const cross = (a: Vec3, b: Vec3): Vec3 => [
+export type Vec3 = readonly [number, number, number];
+export const dot3 = (a: Vec3, b: Vec3): number =>
+  a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+export const cross3 = (a: Vec3, b: Vec3): Vec3 => [
   a[1] * b[2] - a[2] * b[1],
   a[2] * b[0] - a[0] * b[2],
   a[0] * b[1] - a[1] * b[0],
 ];
 
-const NORMALS: Vec3[] = [
+export const FACE_NORMALS: readonly Vec3[] = [
   [0, 1, 0], // U
   [1, 0, 0], // R
   [0, 0, 1], // F
@@ -201,7 +215,7 @@ const NORMALS: Vec3[] = [
   [0, 0, -1], // B
 ];
 
-const FACE_UPS: Vec3[] = [
+export const FACE_UPS: readonly Vec3[] = [
   [0, 0, -1], // U: 奥方向
   [0, 1, 0], // R: 上方向
   [0, 1, 0], // F: 上方向
@@ -210,7 +224,9 @@ const FACE_UPS: Vec3[] = [
   [0, 1, 0], // B: 上方向
 ];
 
-const FACE_RIGHTS: Vec3[] = NORMALS.map((n, i) => cross(FACE_UPS[i], n));
+const FACE_RIGHTS: readonly Vec3[] = FACE_NORMALS.map((n, i) =>
+  cross3(FACE_UPS[i], n),
+);
 
 const CHAR_ID = (() => {
   const table = new Uint8Array(128).fill(7);
@@ -260,15 +276,21 @@ function normalizeAnglePi(angle: number): number {
       }
 
       const origStickers = CORNERS[p];
-      const nNormals = origStickers.map((idx) => NORMALS[Math.floor(idx / 9)]);
+      const nNormals = origStickers.map(
+        (idx) => FACE_NORMALS[Math.floor(idx / 9)],
+      );
       const vUps = origStickers.map((idx) => FACE_UPS[Math.floor(idx / 9)]);
 
       for (let slot = 0; slot < CORNERS.length; slot++) {
         const slotStickers = CORNERS[slot];
         const mNormals = slotStickers.map(
-          (idx) => NORMALS[Math.floor(idx / 9)],
+          (idx) => FACE_NORMALS[Math.floor(idx / 9)],
         );
-        const R: [Vec3, Vec3, Vec3] = [
+        const R: [
+          [number, number, number],
+          [number, number, number],
+          [number, number, number],
+        ] = [
           [0, 0, 0],
           [0, 0, 0],
           [0, 0, 0],
@@ -291,8 +313,8 @@ function normalizeAnglePi(angle: number): number {
             R[1][0] * vOrig[0] + R[1][1] * vOrig[1] + R[1][2] * vOrig[2],
             R[2][0] * vOrig[0] + R[2][1] * vOrig[1] + R[2][2] * vOrig[2],
           ];
-          const cosVal = dot(w, FACE_UPS[curFace]);
-          const sinVal = dot(w, FACE_RIGHTS[curFace]);
+          const cosVal = dot3(w, FACE_UPS[curFace]);
+          const sinVal = dot3(w, FACE_RIGHTS[curFace]);
           CORNER_ANGLES_LUT[base + sigma[k]] = normalizeAnglePi(
             Math.atan2(sinVal, cosVal),
           );
@@ -306,9 +328,9 @@ function normalizeAnglePi(angle: number): number {
   for (let p = 0; p < EDGES.length; p++) {
     const origCols = EDGES[p].map((idx) => CHAR_ID[SOLVED.charCodeAt(idx)]);
     const origStickers = EDGES[p];
-    const n0 = NORMALS[Math.floor(origStickers[0] / 9)];
-    const n1 = NORMALS[Math.floor(origStickers[1] / 9)];
-    const n2 = cross(n0, n1);
+    const n0 = FACE_NORMALS[Math.floor(origStickers[0] / 9)];
+    const n1 = FACE_NORMALS[Math.floor(origStickers[1] / 9)];
+    const n2 = cross3(n0, n1);
     const vUps = origStickers.map((idx) => FACE_UPS[Math.floor(idx / 9)]);
 
     for (const perm of [
@@ -324,13 +346,17 @@ function normalizeAnglePi(angle: number): number {
 
       for (let slot = 0; slot < EDGES.length; slot++) {
         const slotStickers = EDGES[slot];
-        const m0 = NORMALS[Math.floor(slotStickers[0] / 9)];
-        const m1 = NORMALS[Math.floor(slotStickers[1] / 9)];
+        const m0 = FACE_NORMALS[Math.floor(slotStickers[0] / 9)];
+        const m1 = FACE_NORMALS[Math.floor(slotStickers[1] / 9)];
         const curN0 = sigma0 === 0 ? m0 : m1;
         const curN1 = sigma1 === 0 ? m0 : m1;
-        const curN2 = cross(curN0, curN1);
+        const curN2 = cross3(curN0, curN1);
 
-        const R: [Vec3, Vec3, Vec3] = [
+        const R: [
+          [number, number, number],
+          [number, number, number],
+          [number, number, number],
+        ] = [
           [0, 0, 0],
           [0, 0, 0],
           [0, 0, 0],
@@ -353,8 +379,8 @@ function normalizeAnglePi(angle: number): number {
             R[1][0] * vOrig[0] + R[1][1] * vOrig[1] + R[1][2] * vOrig[2],
             R[2][0] * vOrig[0] + R[2][1] * vOrig[1] + R[2][2] * vOrig[2],
           ];
-          const cosVal = dot(w, FACE_UPS[curFace]);
-          const sinVal = dot(w, FACE_RIGHTS[curFace]);
+          const cosVal = dot3(w, FACE_UPS[curFace]);
+          const sinVal = dot3(w, FACE_RIGHTS[curFace]);
           EDGE_ANGLES_LUT[base + sigmas[k]] = normalizeAnglePi(
             Math.atan2(sinVal, cosVal),
           );
@@ -531,19 +557,105 @@ export function countPieceOrientations(
 export interface SolverMeta {
   id: SolverAlgorithm;
   label: string;
+  optionLabel: string;
   shortDesc: string;
+  note: string;
 }
 
 export const SOLVER_META_BY_TYPE: Record<CubeType, readonly SolverMeta[]> = {
   "3x3": [
-    { id: "kociemba", label: "Kociemba", shortDesc: "2段階探索" },
-    { id: "cfop", label: "LBL / CFOP", shortDesc: "人間向け階層解法" },
-    { id: "thistlethwaite", label: "Thistlethwaite", shortDesc: "4段階群縮小" },
-    { id: "korf", label: "Korf (IDA*)", shortDesc: "最短探索+フォールバック" },
+    {
+      id: "kociemba",
+      label: "Kociemba",
+      optionLabel: "Kociemba (Two-Phase)",
+      shortDesc: "2段階探索",
+      note: "二相法による高速探索 · 通常20手前後",
+    },
+    {
+      id: "cfop",
+      label: "LBL / CFOP",
+      optionLabel: "LBL / CFOP",
+      shortDesc: "人間向け階層解法",
+      note: "クロス → F2L → OLL → PLL の王道解法",
+    },
+    {
+      id: "thistlethwaite",
+      label: "Thistlethwaite",
+      optionLabel: "Thistlethwaite",
+      shortDesc: "4段階群縮小",
+      note: "群論に基づく4段階解決法",
+    },
+    {
+      id: "korf",
+      label: "Korf (IDA*)",
+      optionLabel: "Korf (IDA*)",
+      shortDesc: "最短探索+フォールバック",
+      note: "IDA* 最短探索 (最大20手)",
+    },
   ],
   "2x2": [
-    { id: "optimal", label: "Optimal (IDA*)", shortDesc: "完全最短 (≤11手)" },
-    { id: "ortega", label: "Ortega法", shortDesc: "スピード3ステップ" },
-    { id: "lbl", label: "LBL法", shortDesc: "初心者向け3ステップ" },
+    {
+      id: "optimal",
+      label: "Optimal (IDA*)",
+      optionLabel: "Optimal 最短探索 (IDA*)",
+      shortDesc: "完全最短 (≤11手)",
+      note: "11手以内の最短手数で解く機械的最適解 (IDA*)",
+    },
+    {
+      id: "ortega",
+      label: "Ortega法",
+      optionLabel: "Ortega法 (スピード解法)",
+      shortDesc: "スピード3ステップ",
+      note: "1面完成 → 反対面色 (OLL) → 両層同時配置 (PBL) の実践的スピード解法",
+    },
+    {
+      id: "lbl",
+      label: "LBL法",
+      optionLabel: "LBL法 (初心者向け3ステップ)",
+      shortDesc: "初心者向け3ステップ",
+      note: "完全1層 → 上面色 (OLL) → 上面配置 (PLL) の学習向け王道手順",
+    },
   ],
 };
+
+export const SOLVER_SELECT_ORDER_BY_TYPE: Record<
+  CubeType,
+  readonly SolverAlgorithm[]
+> = {
+  "3x3": ["kociemba", "cfop", "thistlethwaite", "korf"],
+  "2x2": ["lbl", "ortega", "optimal"],
+};
+
+export const DEFAULT_SOLVER_BY_TYPE: Record<CubeType, SolverAlgorithm> = {
+  "3x3": "kociemba",
+  "2x2": "lbl",
+};
+
+export const DEFAULT_SOLVER_NOTE_BY_TYPE: Record<CubeType, string> = {
+  "3x3": "ブラウザ内で計算 · 通常5秒以内",
+  "2x2": "ブラウザ内で計算 · 即座に完了",
+};
+
+export function getSolverSelectMetas(type: CubeType): readonly SolverMeta[] {
+  const metas = SOLVER_META_BY_TYPE[type];
+  return SOLVER_SELECT_ORDER_BY_TYPE[type].map((id) =>
+    metas.find((meta) => meta.id === id)!,
+  );
+}
+
+export function getSolverNote(type: CubeType, solverId: string): string {
+  const meta = SOLVER_META_BY_TYPE[type].find((m) => m.id === solverId);
+  return meta ? meta.note : DEFAULT_SOLVER_NOTE_BY_TYPE[type];
+}
+
+export function guaranteesGodsNumber(
+  cubeType: CubeType,
+  algorithm: string | undefined,
+  includeOrientation: boolean,
+): boolean {
+  return (
+    cubeType === "3x3" &&
+    (algorithm === undefined || algorithm === "kociemba") &&
+    !includeOrientation
+  );
+}

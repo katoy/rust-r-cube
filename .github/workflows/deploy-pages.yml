@@ -96,6 +96,15 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+      - name: Upload 3x3-web-2 dist for deploy
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: 3x3-web-2-dist
+          path: 3x3-web-2/dist
+          retention-days: 1
+
+
   build:
     name: Build WASM Applications
     needs: [test-3x3-web-2]
@@ -103,6 +112,12 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+
+      - name: Download 3x3-web-2 dist
+        uses: actions/download-artifact@v4
+        with:
+          name: 3x3-web-2-dist
+          path: 3x3-web-2/dist
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable

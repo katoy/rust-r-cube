@@ -1,5 +1,7 @@
 import { test, expect } from "@playwright/test";
+import { waitForAnimationFrames } from "./test-utils";
 
+const SOLVED = "UUUUUUUUURRRRRRRRRFFFFFFFFFDDDDDDDDDLLLLLLLLLBBBBBBBBB";
 const SUPERFLIP_STATE =
   "UBULURUFURURFRBRDRFUFLFRFDFDFDLDRDBDLULBLFLDLBUBRBLBDB";
 
@@ -26,7 +28,7 @@ test.describe("004290a Regression Tests", () => {
 
     // 探索中にキーボードで 'U' を入力
     await page.keyboard.press("KeyU");
-    await page.waitForTimeout(300);
+    await waitForAnimationFrames(page, 2);
 
     // 探索がキャンセルされず、キューブが回転していないことを確認
     const cancelVisible = await page.locator("#cancel").isVisible();
@@ -65,7 +67,7 @@ test.describe("004290a Regression Tests", () => {
           );
         });
 
-      const solvePromise = window.__cube_main_debug__?.solve(5000);
+      const solvePromise = window.__cube_main_debug__?.solve?.(5000);
       await new Promise((r) => setTimeout(r, 160));
       await solvePromise;
       solver.solve = originalSolve;
@@ -85,7 +87,10 @@ test.describe("004290a Regression Tests", () => {
 
     // 1手スクランブル (R)
     await page.locator('button[data-move="R"]').click();
-    await page.waitForTimeout(200);
+    await expect(page.locator("#scene")).not.toHaveAttribute(
+      "data-state",
+      SOLVED,
+    );
 
     const scrambleState = await page.evaluate(() =>
       window.__cube_main_debug__?.store?.getState(),
@@ -97,7 +102,7 @@ test.describe("004290a Regression Tests", () => {
 
     // 最終手（完成状態）へシーク
     await page.locator("#last").click();
-    await page.waitForTimeout(200);
+    await expect(page.locator("#scene")).toHaveAttribute("data-state", SOLVED);
 
     // クリップボードのモック
     let copiedText = "";

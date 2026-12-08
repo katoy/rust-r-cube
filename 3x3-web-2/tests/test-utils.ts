@@ -138,6 +138,43 @@ export async function openCameraEditor(page: Page) {
   await expect(page.locator("#camera-editor")).toBeVisible();
 }
 
+export async function waitForAnimationFrames(page: Page, count = 2) {
+  await page.evaluate(
+    (n) =>
+      new Promise<void>((resolve) => {
+        const step = (k: number) =>
+          k <= 0 ? resolve() : requestAnimationFrame(() => step(k - 1));
+        step(n);
+      }),
+    count,
+  );
+}
+
+export async function uploadCameraFile(
+  page: Page,
+  view: "A" | "B",
+  filePath: string,
+) {
+  const inputSelector = view === "A" ? "#camera-file-a" : "#camera-file-b";
+  const statusSelector = view === "A" ? "#camera-status-a" : "#camera-status-b";
+  const imgProp = view === "A" ? "imageA" : "imageB";
+  const prevSrc = await page.evaluate(
+    (prop) => (window as any).__lastCamera?.[prop]?.src ?? null,
+    imgProp,
+  );
+  await page.locator(inputSelector).setInputFiles(filePath);
+
+  if (prevSrc) {
+    await page.waitForFunction(
+      ({ prop, oldSrc, v }) =>
+        (window as any).__lastCamera?.[prop]?.src !== oldSrc &&
+        !(window as any).__lastCamera?.imageLoader?.loading?.[v],
+      { prop: imgProp, oldSrc: prevSrc, v: view },
+    );
+  }
+  await expect(page.locator(statusSelector)).toContainText("読込完了");
+}
+
 /**
  * テスト画像をカメラエディタにアップロード
  */
@@ -146,12 +183,7 @@ export async function uploadTestImage(
   imageName: string,
   view: "A" | "B",
 ) {
-  const imagePath = getTestImagePath(imageName, view);
-  const inputSelector = view === "A" ? "#camera-file-a" : "#camera-file-b";
-  await page.locator(inputSelector).setInputFiles(imagePath);
-
-  // 画像が読み込まれるまで待機
-  await page.waitForTimeout(300);
+  await uploadCameraFile(page, view, getTestImagePath(imageName, view));
 }
 
 /**
@@ -165,12 +197,15 @@ export async function captureViewOnTestImage(
   // ビューの切り替え
   const tabSelector = view === "A" ? "#camera-view-a" : "#camera-view-b";
   await page.locator(tabSelector).click();
-  await page.waitForTimeout(150);
+  await expect(page.locator(tabSelector)).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
 
   if (manualPoints && manualPoints.length > 0) {
     // 手動指定テストの場合: クリアボタンを押して指定座標をクリック
     await page.locator("#camera-clear-points").click();
-    await page.waitForTimeout(50);
+    await expect(page.locator("#camera-capture")).toBeDisabled();
 
     const canvas = page.locator("#camera-canvas");
     const box = await canvas.boundingBox();
@@ -180,18 +215,27 @@ export async function captureViewOnTestImage(
     const scaleX = box.width / manifest.imageWidth;
     const scaleY = box.height / manifest.imageHeight;
 
-    for (const pt of manualPoints) {
+    for (let i = 0; i < manualPoints.length; i++) {
+      const pt = manualPoints[i];
       const clickX = box.x + pt.x * scaleX;
       const clickY = box.y + pt.y * scaleY;
       await page.mouse.click(clickX, clickY);
-      await page.waitForTimeout(30);
+      if (i < 5) {
+        await expect(page.locator("#camera-help")).toContainText(
+          `${i + 1}/6点`,
+        );
+      } else {
+        await expect(page.locator("#camera-capture")).toBeEnabled();
+      }
     }
   }
 
   // キャプチャボタンをクリック
   await expect(page.locator("#camera-capture")).not.toBeDisabled();
   await page.locator("#camera-capture").click();
-  await page.waitForTimeout(100);
+  await expect(
+    page.locator(view === "A" ? "#camera-face-card-U" : "#camera-face-card-D"),
+  ).toBeVisible();
 }
 
 /**

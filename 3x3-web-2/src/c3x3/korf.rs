@@ -1,6 +1,8 @@
+use super::redundant;
+use super::symmetry::{axis_tables, conjugate_axis};
 use crate::coord::RawCube;
 use crate::cube::apply;
-use crate::search::{axis_tables, conjugate_axis, Search};
+use crate::search::Search;
 use crate::tables::{MoveTable, PruningTable};
 use web_time::Instant;
 
@@ -239,11 +241,6 @@ impl KorfSearch {
     }
 }
 
-/// 群論的冗長手の判定（正規手順列 Canonical Move Sequence の強制）
-fn redundant(face: usize, last: usize) -> bool {
-    face == last || ((3..6).contains(&last) && face + 3 == last)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -324,21 +321,13 @@ mod tests {
     }
 
     #[test]
-    fn test_korf_exhausted_and_redundant() {
+    fn test_korf_exhausted() {
         let mut korf = KorfSearch::new(0);
         korf.start = Instant::now() - std::time::Duration::from_millis(10);
         korf.nodes = 4096;
         assert!(korf.exhausted());
         // すでに timed_out = true の場合
         assert!(korf.exhausted());
-
-        // redundant の全条件
-        assert!(redundant(0, 0)); // face == last
-        assert!(redundant(0, 3)); // 0 + 3 == 3 (UとD)
-        assert!(redundant(1, 4)); // 1 + 3 == 4 (RとL)
-        assert!(redundant(2, 5)); // 2 + 3 == 5 (FとB)
-        assert!(!redundant(0, 1)); // UとRは非冗長
-        assert!(!redundant(3, 0)); // DとU
     }
 
     #[test]

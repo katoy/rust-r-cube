@@ -1,5 +1,7 @@
 import { test, expect } from "@playwright/test";
+import { waitForAnimationFrames } from "./test-utils";
 
+const SOLVED = "UUUUUUUUURRRRRRRRRFFFFFFFFFDDDDDDDDDLLLLLLLLLBBBBBBBBB";
 const SUPERFLIP_STATE =
   "UBULURUFURURFRBRDRFUFLFRFDFDFDLDRDBDLULBLFLDLBUBRBLBDB";
 
@@ -13,7 +15,10 @@ test.describe("7fc8ac3 レビュー指摘点 (F1〜F5) 回帰テスト", () => {
 
     // 1手スクランブル (R)
     await page.locator('button[data-move="R"]').click();
-    await page.waitForTimeout(200);
+    await expect(page.locator("#scene")).not.toHaveAttribute(
+      "data-state",
+      SOLVED,
+    );
 
     const scrambleState = await page.evaluate(() =>
       window.__cube_main_debug__?.store?.getState(),
@@ -25,20 +30,22 @@ test.describe("7fc8ac3 レビュー指摘点 (F1〜F5) 回帰テスト", () => {
 
     // 最終手（完成状態）へシーク
     await page.locator("#last").click();
-    await page.waitForTimeout(200);
+    await expect(page.locator("#scene")).toHaveAttribute("data-state", SOLVED);
 
     // #save ボタン押下時の createObjectURL をインターセプトして保存内容を捕捉
     await page.evaluate(() => {
       const origCreate = URL.createObjectURL;
       URL.createObjectURL = (blob) => {
-        blob.text().then((text) => {
-          (window as any).__lastSavedJson = JSON.parse(text);
-        });
+        if (blob instanceof Blob) {
+          blob.text().then((text: string) => {
+            (window as any).__lastSavedJson = JSON.parse(text);
+          });
+        }
         return origCreate(blob);
       };
     });
     await page.locator("#save").click();
-    await page.waitForTimeout(300);
+    await page.waitForFunction(() => Boolean((window as any).__lastSavedJson));
 
     const savedJson = await page.evaluate(
       () => (window as any).__lastSavedJson,
@@ -59,7 +66,10 @@ test.describe("7fc8ac3 レビュー指摘点 (F1〜F5) 回帰テスト", () => {
     await page.locator("#engine-status").filter({ hasText: "READY" }).waitFor();
 
     await page.locator('button[data-move="R"]').click();
-    await page.waitForTimeout(200);
+    await expect(page.locator("#scene")).not.toHaveAttribute(
+      "data-state",
+      SOLVED,
+    );
 
     const scrambleState = await page.evaluate(() =>
       window.__cube_main_debug__?.store?.getState(),
@@ -70,11 +80,11 @@ test.describe("7fc8ac3 レビュー指摘点 (F1〜F5) 回帰テスト", () => {
 
     // 完成状態までプレビューを進める
     await page.locator("#last").click();
-    await page.waitForTimeout(200);
+    await expect(page.locator("#scene")).toHaveAttribute("data-state", SOLVED);
 
     // 解法カードの「×」（閉じる）ボタンを押す
     await page.locator("#solution-close").click();
-    await page.waitForTimeout(200);
+    await expect(page.locator("#solution-content")).toBeHidden();
 
     const stateAfterClose = await page.evaluate(() =>
       window.__cube_main_debug__?.store?.getState(),
@@ -136,7 +146,7 @@ test.describe("7fc8ac3 レビュー指摘点 (F1〜F5) 回帰テスト", () => {
       presetBtn?.click();
 
       // fetch 待機中にユーザーが solve() を開始
-      const solvePromise = window.__cube_main_debug__?.solve(5000);
+      const solvePromise = window.__cube_main_debug__?.solve?.(5000);
 
       // fetch を完了させる
       fetchResolver();
@@ -184,7 +194,7 @@ test.describe("7fc8ac3 レビュー指摘点 (F1〜F5) 回帰テスト", () => {
     await page.locator('[data-tab="moves"]').click();
     await page.locator("#algorithm").fill("   ");
     await page.locator("#apply-algorithm").click();
-    await page.waitForTimeout(200);
+    await waitForAnimationFrames(page, 2);
 
     const solutionAfter = await page.evaluate(
       () => !!window.__cube_main_debug__?.store?.getSolution(),
@@ -216,7 +226,7 @@ test.describe("7fc8ac3 レビュー指摘点 (F1〜F5) 回帰テスト", () => {
 
     // 探索中にキーボードで 'U' を押し下げても active-press が点灯しないこと
     await page.keyboard.down("KeyU");
-    await page.waitForTimeout(50);
+    await waitForAnimationFrames(page, 1);
 
     const uBtnActivePress = await page
       .locator('button[data-move="U"]')

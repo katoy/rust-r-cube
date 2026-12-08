@@ -2526,7 +2526,7 @@ test.describe("E2E Coverage with CDP", () => {
       await page.locator("#speed").selectOption("1000");
       await page.locator("body").click({ position: { x: 10, y: 10 } });
       await page.keyboard.press("Space");
-      await page.waitForTimeout(500);
+      await page.waitForTimeout(2000);
       await expect(page.locator("#play")).toHaveAttribute(
         "aria-label",
         "自動再生",

@@ -261,6 +261,13 @@ pub fn solve_state_with_algorithm(
             );
         }
     }
+    let normalized_algorithm = match algorithm {
+        "cfop" => "cfop",
+        "thistlethwaite" => "thistlethwaite",
+        "korf" => "korf",
+        _ => "kociemba",
+    };
+
     // 完成状態であれば探索を行わず 0 手を返す
     let is_already_solved = if include_orientation {
         cube == coord::RawCube::default()
@@ -269,20 +276,7 @@ pub fn solve_state_with_algorithm(
         cube == coord::RawCube::default()
     };
     if is_already_solved {
-        let res = result(
-            &cube,
-            state,
-            &[],
-            0.0,
-            0,
-            match algorithm {
-                "cfop" => "cfop",
-                "thistlethwaite" => "thistlethwaite",
-                "korf" => "korf",
-                _ => "kociemba",
-            },
-            Vec::new(),
-        );
+        let res = result(&cube, state, &[], 0.0, 0, normalized_algorithm, Vec::new());
         verifier::verify_result_data(state, include_orientation, initial_centers, &res)?;
         return Ok(res);
     }
@@ -292,13 +286,6 @@ pub fn solve_state_with_algorithm(
     let start = web_time::Instant::now();
     let mut total_nodes = 0u64;
     let mut phase_infos = Vec::new();
-
-    let normalized_algorithm = match algorithm {
-        "cfop" => "cfop",
-        "thistlethwaite" => "thistlethwaite",
-        "korf" => "korf",
-        _ => "kociemba",
-    };
 
     let mut moves_opt_flag = false;
     let mut moves = match normalized_algorithm {
@@ -615,7 +602,10 @@ pub fn solve_with_orientation(
 pub(crate) fn parse_initial_centers(centers_str: Option<&str>) -> Result<Option<[i32; 6]>, String> {
     match centers_str {
         Some(s) if !s.trim().is_empty() => {
-            let tokens: Vec<&str> = s.split(',').map(|p| p.trim()).collect();
+            if s.len() > 64 {
+                return Err("センター入力が長すぎます。".to_owned());
+            }
+            let tokens: Vec<&str> = s.split(',').map(|p| p.trim()).take(7).collect();
             if tokens.len() != 6 {
                 return Err("センター入力は6個のカンマ区切り数値である必要があります。".to_owned());
             }
@@ -647,6 +637,9 @@ pub fn solve_with_algorithm(
     centers_str: Option<String>,
     algorithm: Option<String>,
 ) -> Result<String, JsValue> {
+    if let Err(e) = check_state_len(state) {
+        return json(Err(e));
+    }
     let initial_centers = match parse_initial_centers(centers_str.as_deref()) {
         Ok(c) => c,
         Err(e) => return json(Err(e)),

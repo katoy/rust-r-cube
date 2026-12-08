@@ -119,7 +119,7 @@ fn mask_to_comb_id() -> &'static [u8; 256] {
 }
 
 #[inline]
-fn dense_first_face_idx(key: u16) -> usize {
+fn dense_first_face_idx(key: u16) -> Option<usize> {
     let mut mask = 0u8;
     let mut ori_idx = 0usize;
     for i in 0..8 {
@@ -129,8 +129,12 @@ fn dense_first_face_idx(key: u16) -> usize {
             ori_idx = ori_idx * 3 + (code as usize - 1);
         }
     }
-    let cid = mask_to_comb_id()[mask as usize] as usize;
-    cid * 81 + ori_idx
+    let cid = mask_to_comb_id()[mask as usize];
+    if cid == u8::MAX {
+        return None;
+    }
+    let idx = (cid as usize) * 81 + ori_idx;
+    (idx < 5670).then_some(idx)
 }
 
 fn first_face_table() -> &'static [u8] {
@@ -139,14 +143,14 @@ fn first_face_table() -> &'static [u8] {
         .get_or_init(|| {
             let mut table = vec![u8::MAX; 5670].into_boxed_slice();
             let mut q = VecDeque::with_capacity(5670);
-            table[dense_first_face_idx(FIRST_FACE_GOAL)] = 0;
+            table[dense_first_face_idx(FIRST_FACE_GOAL).expect("valid goal key")] = 0;
             q.push_back(FIRST_FACE_GOAL);
             let mut visited = 1usize;
             'bfs: while let Some(key) = q.pop_front() {
-                let next_dist = table[dense_first_face_idx(key)] + 1;
+                let next_dist = table[dense_first_face_idx(key).expect("valid queued key")] + 1;
                 for m in 0..18 {
                     let next_key = apply_move_to_first_face_key(key, m);
-                    let didx = dense_first_face_idx(next_key);
+                    let didx = dense_first_face_idx(next_key).expect("valid reachable key");
                     if table[didx] == u8::MAX {
                         table[didx] = next_dist;
                         visited += 1;
@@ -170,7 +174,13 @@ fn solve_first_face(cube: &RawCube) -> Result<Vec<usize>, String> {
 
     let table = first_face_table();
     let mut key = first_face_key(cube);
-    let mut dist = table[dense_first_face_idx(key)];
+    let idx = dense_first_face_idx(key).ok_or_else(|| "不正な2x2キューブ状態です。".to_string())?;
+    let mut dist = *table
+        .get(idx)
+        .ok_or_else(|| "不正な2x2キューブ状態です。".to_string())?;
+    if dist == u8::MAX {
+        return Err("最初の1面の解決に失敗しました。".to_string());
+    }
 
     let mut moves = Vec::with_capacity(dist as usize);
     let mut last_face = usize::MAX;
@@ -184,14 +194,16 @@ fn solve_first_face(cube: &RawCube) -> Result<Vec<usize>, String> {
             for turn in 0..3 {
                 let m = face * 3 + turn;
                 let next_key = apply_move_to_first_face_key(key, m);
-                if table[dense_first_face_idx(next_key)] == dist - 1 {
-                    found = Some((m, face, next_key));
-                    break 'step;
+                if let Some(next_idx) = dense_first_face_idx(next_key) {
+                    if table.get(next_idx).copied() == Some(dist - 1) {
+                        found = Some((m, face, next_key));
+                        break 'step;
+                    }
                 }
             }
         }
         let (m, face, next_key) =
-            found.expect("all 5670 first-face states have a distance-decreasing move");
+            found.ok_or_else(|| "最初の1面の解決に失敗しました。".to_string())?;
         moves.push(m);
         key = next_key;
         last_face = face;
@@ -422,7 +434,7 @@ mod tests {
             );
             assert_eq!(
                 moves.len(),
-                table[dense_first_face_idx(first_face_key(&rc))] as usize
+                table[dense_first_face_idx(first_face_key(&rc)).unwrap()] as usize
             );
         }
     }
@@ -449,5 +461,12 @@ mod tests {
         twisted.co[0] = 1;
         assert!(solve_ortega_oll(&twisted).is_err());
         assert!(solve_pbl(&twisted).is_err());
+
+        // Nit 4: 同一コーナー重複の不正 RawCube でもパニックせず Err を返すこと
+        let duplicate_corners = RawCube {
+            cp: [Corner::UFR; 8],
+            ..Default::default()
+        };
+        assert!(solve_ortega(&duplicate_corners).is_err());
     }
 }

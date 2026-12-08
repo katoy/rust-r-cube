@@ -33,6 +33,11 @@ export class SolverClient {
     this.disposeRequest();
     this.worker?.terminate();
     this.ready = false;
+    const prevReject = this.readyReject;
+    this.readyPromise = undefined;
+    this.readyResolve = undefined;
+    this.readyReject = undefined;
+    prevReject?.(new Error("restarted"));
     const generation = ++this.generation;
     this.readyPromise = new Promise<void>((resolve, reject) => {
       this.readyResolve = resolve;
@@ -56,12 +61,20 @@ export class SolverClient {
       if (generation === this.generation)
         this.fail("エンジンを起動できませんでした。再試行してください。", true);
     };
+    this.worker.onmessageerror = () => {
+      if (generation === this.generation)
+        this.fail(
+          "エンジンからの応答を解釈できませんでした。再試行してください。",
+        );
+    };
     this.worker.onmessage = ({ data }: MessageEvent<Reply>) => {
       if (generation !== this.generation) return;
       if (data.kind === "ready") {
         clearTimeout(this.timer);
         this.ready = true;
         this.readyResolve?.();
+        this.readyResolve = undefined;
+        this.readyReject = undefined;
         this.status("ready", `準備完了 · ${Math.round(data.elapsed)} ms`);
       } else if (data.kind === "init-error") {
         console.error("[SolverClient init-error]:", data.error);
@@ -122,8 +135,9 @@ export class SolverClient {
       };
       // 3x3 の Kociemba でセンター向きを考慮しない場合、エンジンは 20 手以内の解が見つかるまで
       // 予算を超えて探索を続けるため、強制終了せず取り消し操作（cancel）にのみ委ねる
+      const is2x2 = cubeType === "2x2" || state.length === 24;
       const guaranteesGodsNumber =
-        cubeType !== "2x2" &&
+        !is2x2 &&
         (algorithm === undefined || algorithm === "kociemba") &&
         !includeOrientation;
       if (!guaranteesGodsNumber) {

@@ -54,10 +54,10 @@ const getFiles = (dir, baseDir = dir) => {
   return files;
 };
 
-const allFiles = getFiles(distDir);
-if (!allFiles.includes("./")) {
-  allFiles.unshift("./");
-}
+const rawFiles = getFiles(distDir)
+  .filter((f) => f !== "./")
+  .sort();
+const allFiles = ["./", ...rawFiles];
 
 // ファイル内容のハッシュを計算（同名資産の更新を検知して SW を更新させる）
 const hash = crypto.createHash("sha256");
@@ -84,8 +84,8 @@ if (!precachePattern.test(original) || !versionPattern.test(original)) {
   process.exit(1);
 }
 const swContent = original
-  .replace(precachePattern, `const PRECACHE_ASSETS = ${precacheStr};`)
-  .replace(versionPattern, `const CACHE_VERSION = "${contentHash}";`);
+  .replace(precachePattern, () => `const PRECACHE_ASSETS = ${precacheStr};`)
+  .replace(versionPattern, () => `const CACHE_VERSION = "${contentHash}";`);
 fs.writeFileSync(swPath, swContent, "utf-8");
 console.log(
   `[generate-sw-precache] Injected ${allFiles.length} assets and version ${contentHash} into dist/sw.js`,

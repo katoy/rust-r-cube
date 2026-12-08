@@ -72,6 +72,7 @@ export function createPresetsController(deps: PresetsControllerDeps) {
         true,
         centersFromInput(data.state, data.centerTurns),
       );
+      deps.getScrambleTextEl().textContent = "";
     } else {
       throw new Error(
         `無効なデータ形式: state=${data.state}, scramble=${data.scramble}, scramble_seed=${data.scramble_seed}`,

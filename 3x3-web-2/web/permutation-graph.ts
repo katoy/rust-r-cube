@@ -37,6 +37,7 @@ export interface GraphLayout {
   trackWidth: number;
   activeWidth: number;
   trailSegments: number;
+  trailOpacities: readonly string[];
   nodes: readonly [number, number][];
   circles: readonly TrackCircle[];
   activeCircleIndexByFace: Record<string, number>;
@@ -76,6 +77,7 @@ const UPPER: Record<string, boolean> = {
 const TWO_PI = Math.PI * 2;
 const SVG_NS = "http://www.w3.org/2000/svg";
 const TRAIL_POOL_SIZE = 120;
+let nextGraphInstanceId = 0;
 
 function dot3(a: Vec3, b: Vec3): number {
   return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -196,14 +198,18 @@ function arcPath(
   aStart: number,
   aEnd: number,
 ): string {
-  const segs = Math.max(2, Math.ceil(Math.abs(aEnd - aStart) / 0.15));
-  let d = "";
-  for (let i = 0; i <= segs; i++) {
-    const a = aStart + ((aEnd - aStart) * i) / segs;
-    const cmd = i === 0 ? "M" : "L";
-    d += `${cmd}${(cx + r * Math.cos(a)).toFixed(4)} ${(cy + r * Math.sin(a)).toFixed(4)}`;
+  const delta = aEnd - aStart;
+  const x1 = (cx + r * Math.cos(aStart)).toFixed(4);
+  const y1 = (cy + r * Math.sin(aStart)).toFixed(4);
+  const x2 = (cx + r * Math.cos(aEnd)).toFixed(4);
+  const y2 = (cy + r * Math.sin(aEnd)).toFixed(4);
+  if (Math.abs(delta) < 1e-6) {
+    return `M${x1} ${y1} L${x2} ${y2}`;
   }
-  return d;
+  const largeArc = Math.abs(delta) > Math.PI ? 1 : 0;
+  const sweep = delta >= 0 ? 1 : 0;
+  const rad = r.toFixed(4);
+  return `M${x1} ${y1} A${rad} ${rad} 0 ${largeArc} ${sweep} ${x2} ${y2}`;
 }
 
 function buildGraphLayout(n: 2 | 3): GraphLayout {
@@ -301,7 +307,6 @@ function buildGraphLayout(n: 2 | 3): GraphLayout {
   const perms: Record<string, readonly number[]> = Object.create(null);
   for (const face of FACES) {
     const fn = FACE_NORMAL[face];
-    const axisName = AXES[fn.findIndex((v) => v !== 0)];
     const activeCircle = circles[activeCircleIndexByFace[face]];
     const faceCenter = faceCenters[face];
     const cwPerm = buildMovePerm(geoms, keyMap, face, 1);
@@ -387,12 +392,15 @@ function buildGraphLayout(n: 2 | 3): GraphLayout {
         addMotion(s, "polar", faceCenter, faceDir);
       }
 
-      // axisName は将来の識別用コメント相当。不要分岐を作らずそのまま登録
-      void axisName;
       moves[face + suffix] = motions;
       perms[face + suffix] = perm;
     }
   }
+
+  const trailSegments = 10;
+  const trailOpacities = Array.from({ length: trailSegments }, (_, w) =>
+    (0.95 * Math.pow(1 - w / trailSegments, 1.15)).toFixed(3),
+  );
 
   return {
     n,
@@ -400,7 +408,8 @@ function buildGraphLayout(n: 2 | 3): GraphLayout {
     nodeStroke,
     trackWidth,
     activeWidth,
-    trailSegments: 10,
+    trailSegments,
+    trailOpacities,
     nodes,
     circles,
     activeCircleIndexByFace,
@@ -468,6 +477,7 @@ export class PermutationGraph {
   private observer: ResizeObserver;
   private resizeRafId?: number;
   private activeAnim?: ActiveAnim;
+  private lastStatusText = "完成状態";
 
   constructor(
     private host: HTMLElement,
@@ -476,10 +486,13 @@ export class PermutationGraph {
     this.cubeType = cubeType;
     this.layout = getGraphLayout(cubeType);
 
+    const sizeLabel = cubeType === "2x2" ? "2×2×2" : "3×3×3";
+    const filterId = `graph-trail-blur-${++nextGraphInstanceId}`;
+
     this.svg = createSvgEl("svg", {
       class: "graph-svg",
       role: "img",
-      "aria-label": "ステッカー置換グラフ（3×3×3）。状態: 完成状態",
+      "aria-label": `ステッカー置換グラフ（${sizeLabel}）。状態: ${this.lastStatusText}`,
       preserveAspectRatio: "xMidYMid meet",
     });
     this.svg.style.setProperty("--tw", String(this.layout.trackWidth));
@@ -490,7 +503,7 @@ export class PermutationGraph {
     const filter = createSvgEl(
       "filter",
       {
-        id: "graph-trail-blur",
+        id: filterId,
         x: "-20%",
         y: "-20%",
         width: "140%",
@@ -504,7 +517,7 @@ export class PermutationGraph {
     this.gActive = createSvgEl("g", { class: "g-active" }, this.svg);
     this.gTrails = createSvgEl(
       "g",
-      { class: "g-trails", filter: "url(#graph-trail-blur)" },
+      { class: "g-trails", filter: `url(#${filterId})` },
       this.svg,
     );
     this.gNodes = createSvgEl("g", { class: "g-nodes" }, this.svg);
@@ -615,6 +628,7 @@ export class PermutationGraph {
       this.layout = getGraphLayout(type);
       this.buildLayers();
       this.fit();
+      this.updateAriaLabel(this.lastStatusText);
     }
     if (state) {
       this.show(state);
@@ -639,6 +653,7 @@ export class PermutationGraph {
   }
 
   updateAriaLabel(statusText: string): void {
+    this.lastStatusText = statusText;
     const sizeLabel = this.cubeType === "2x2" ? "2×2×2" : "3×3×3";
     this.svg.setAttribute(
       "aria-label",
@@ -700,6 +715,7 @@ export class PermutationGraph {
             const tailAngle = m.a0 + m.delta * tail;
             const color = COLORS[fromState[m.sticker]] ?? COLORS["?"];
             for (let w = 0; w < segs; w++) {
+              if (poolIdx >= this.trailPool.length) break;
               const aStart = angle + ((tailAngle - angle) * w) / segs;
               const aEnd = angle + ((tailAngle - angle) * (w + 1)) / segs;
               const trailEl = this.trailPool[poolIdx++];
@@ -710,7 +726,7 @@ export class PermutationGraph {
               trailEl.setAttribute("stroke", color);
               trailEl.setAttribute(
                 "stroke-opacity",
-                (0.95 * Math.pow(1 - w / segs, 1.15)).toFixed(3),
+                this.layout.trailOpacities[w],
               );
               trailEl.style.display = "";
             }

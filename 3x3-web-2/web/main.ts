@@ -462,17 +462,17 @@ function refresh() {
   lastArrowInfo = arrowInfo;
   if (scene) {
     scene.centerRotations = [...centerRotations];
-    if (!inMotion) scene.show(state, next, arrowInfo);
+    if (!inMotion && isSceneVisible()) scene.show(state, next, arrowInfo);
     scene.updateAriaLabel(statusText);
   }
   if (graph) {
-    if (!inMotion) graph.show(state);
+    if (!inMotion && isGraphVisible()) graph.show(state);
     graph.updateAriaLabel(statusText);
   }
-  if (!inMotion && !$("fallback").hidden) {
+  if (!inMotion && isFallbackNetVisible()) {
     renderFallbackNet(state, is2x2, arrowInfo);
   }
-  if (!inMotion && subViewType === "net" && stageViewMode !== "3d") {
+  if (!inMotion && isLiveNetVisible()) {
     renderLiveNet(state, is2x2, arrowInfo);
   }
   $("cube-status").textContent = statusText;
@@ -732,12 +732,19 @@ function initGraph() {
 }
 initScene();
 initGraph();
+const isSceneVisible = () => Boolean(scene && stageViewMode !== "graph");
+const isGraphVisible = () =>
+  Boolean(graph && stageViewMode !== "3d" && subViewType === "graph");
+const isLiveNetVisible = () => subViewType === "net" && stageViewMode !== "3d";
+const isFallbackNetVisible = () =>
+  !$("fallback").hidden && stageViewMode !== "graph";
+
 function hasVisualAnimator(): boolean {
-  return Boolean(
-    scene ||
-    graph ||
-    (subViewType === "net" && stageViewMode !== "3d") ||
-    (!$("fallback").hidden && stageViewMode !== "graph"),
+  return (
+    isSceneVisible() ||
+    isGraphVisible() ||
+    isLiveNetVisible() ||
+    isFallbackNetVisible()
   );
 }
 function enqueueNetAnimations(
@@ -755,7 +762,7 @@ function enqueueNetAnimations(
   const nextArrowInfo = is2x2
     ? undefined
     : (resolvedNextArrowInfo ?? getCellArrowInfo(nextState, nextCenters));
-  if (subViewType === "net" && stageViewMode !== "3d") {
+  if (isLiveNetVisible()) {
     turns.push(
       liveNetAnimator.animateTurn({
         cubeType,
@@ -768,7 +775,7 @@ function enqueueNetAnimations(
       }),
     );
   }
-  if (!$("fallback").hidden && stageViewMode !== "graph") {
+  if (isFallbackNetVisible()) {
     turns.push(
       fallbackNetAnimator.animateTurn({
         cubeType,
@@ -813,11 +820,11 @@ async function seek(target: number, animate = true) {
   if (inMotion && move) {
     const speed = Number($<HTMLSelectElement>("speed").value);
     const turns: Promise<void>[] = [];
-    if (scene) {
-      turns.push(scene.turn(move, nextState, speed, lastArrowInfo));
+    if (isSceneVisible()) {
+      turns.push(scene!.turn(move, nextState, speed, lastArrowInfo));
     }
-    if (graph) {
-      turns.push(graph.animateTurn(move, prevState, nextState, speed));
+    if (isGraphVisible()) {
+      turns.push(graph!.animateTurn(move, prevState, nextState, speed));
     }
     enqueueNetAnimations(
       turns,
@@ -917,14 +924,14 @@ async function applyAlgorithm(algorithm: string, animate = true) {
       const speed = Number($<HTMLSelectElement>("speed").value);
       const nextState = store.getState();
       const turns: Promise<void>[] = [];
-      if (scene) {
+      if (isSceneVisible()) {
         turns.push(
-          scene.turn(result.moves[0], nextState, speed, lastArrowInfo),
+          scene!.turn(result.moves[0], nextState, speed, lastArrowInfo),
         );
       }
-      if (graph) {
+      if (isGraphVisible()) {
         turns.push(
-          graph.animateTurn(result.moves[0], prevState, nextState, speed),
+          graph!.animateTurn(result.moves[0], prevState, nextState, speed),
         );
       }
       enqueueNetAnimations(
@@ -1260,6 +1267,8 @@ $("view-reset").onclick = () => {
 };
 const stageViewModes: readonly StageViewMode[] = ["both", "3d", "graph"];
 function setStageViewMode(mode: StageViewMode, shouldPersist = true) {
+  scene?.finish();
+  graph?.finish();
   liveNetAnimator.finish();
   fallbackNetAnimator.finish();
   stageViewMode = mode;
@@ -1277,10 +1286,22 @@ function setStageViewMode(mode: StageViewMode, shouldPersist = true) {
     viewPresetsEl.hidden = hide3dControls;
   }
   document.querySelector<HTMLElement>(".gesture")!.hidden = hide3dControls;
-  scene?.resize();
-  graph?.fit();
-  if (mode !== "3d" && subViewType === "net") {
-    renderLiveNet(store.getState(), store.getCubeType() === "2x2");
+  const currentState = store.getState();
+  const is2x2 = store.getCubeType() === "2x2";
+  if (isSceneVisible()) {
+    scene!.resize();
+    const nextMove = store.getSolution()?.moves[store.getStep()] || "";
+    scene!.show(currentState, nextMove, lastArrowInfo);
+  }
+  if (isGraphVisible()) {
+    graph!.fit();
+    graph!.show(currentState);
+  }
+  if (isLiveNetVisible()) {
+    renderLiveNet(currentState, is2x2, lastArrowInfo);
+  }
+  if (isFallbackNetVisible()) {
+    renderFallbackNet(currentState, is2x2, lastArrowInfo);
   }
   if (shouldPersist) {
     persist();
@@ -1291,6 +1312,8 @@ stageViewModes.forEach((mode) => {
 });
 const subViewTypes: readonly SubViewType[] = ["graph", "net"];
 function setSubViewType(type: SubViewType, shouldPersist = true) {
+  scene?.finish();
+  graph?.finish();
   liveNetAnimator.finish();
   fallbackNetAnimator.finish();
   subViewType = type;
@@ -1306,10 +1329,12 @@ function setSubViewType(type: SubViewType, shouldPersist = true) {
   const modeGraphBtn = $("stage-mode-graph");
   modeGraphBtn.textContent = type === "net" ? "展開図" : "グラフ";
   modeGraphBtn.title = type === "net" ? "展開図のみ表示" : "置換グラフのみ表示";
-  if (type === "graph") {
-    graph?.fit();
-  } else {
-    renderLiveNet(store.getState(), store.getCubeType() === "2x2");
+  const currentState = store.getState();
+  if (isGraphVisible()) {
+    graph!.fit();
+    graph!.show(currentState);
+  } else if (isLiveNetVisible()) {
+    renderLiveNet(currentState, store.getCubeType() === "2x2", lastArrowInfo);
   }
   if (shouldPersist) {
     persist();

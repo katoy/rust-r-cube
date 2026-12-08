@@ -61,7 +61,7 @@ const PRECACHE_ASSETS = [
 // replaced by responses from a deployment whose installation may have failed.
 const PRECACHE_URLS = new Set(
   PRECACHE_ASSETS.map((asset) =>
-    new URL(asset, self.registration.scope).toString(),
+    new URL(asset, self.registration?.scope ?? self.location.href).toString(),
   ),
 );
 

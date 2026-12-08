@@ -236,6 +236,7 @@ export class TwoViewCamera {
   private draggingIndex = -1; // 0..5: points, 6: centerPoint
   private hoverIndex = -1; // 0..5: points, 6: centerPoint
   private dragMoved = false;
+  private cancelDrag?: () => void;
   private mediaStream?: MediaStream;
   private isStreaming = false;
   private streamRafId?: number;
@@ -363,6 +364,11 @@ export class TwoViewCamera {
         } catch {}
         handlePointerUp(e.clientX, e.clientY);
       }
+      window.removeEventListener("pointermove", onWindowPointerMove);
+      window.removeEventListener("pointerup", onWindowPointerUp);
+    };
+    this.cancelDrag = () => {
+      this.draggingIndex = -1;
       window.removeEventListener("pointermove", onWindowPointerMove);
       window.removeEventListener("pointerup", onWindowPointerUp);
     };
@@ -1458,6 +1464,7 @@ export class TwoViewCamera {
   }
 
   private handleDialogClose() {
+    this.cancelDrag?.();
     if (!this.isOpen) return;
     this.isOpen = false;
     this.stopLiveStream();

@@ -47,18 +47,23 @@ test.describe("R14 & R16: Script Exit Codes and Symlink Resolution", () => {
 
     // 失敗時に正常終了 (0) ではなく exit code 1 で終了すること
     expect(result.code).toBe(1);
+    expect(result.stderr).toContain("Disk Full");
   });
 
   test("R14: launch-offline.js exits with code 1 on failure", async () => {
     const scriptPath = path.join(projectRoot, "scripts/launch-offline.js");
 
-    const result = await new Promise<{ code: number | null; stderr: string }>(
-      (resolve) => {
-        const proc = spawn(
-          "node",
-          [scriptPath, "--headless", "--port=invalid"],
-          { cwd: projectRoot },
-        );
+    for (const args of [
+      ["--headless", "--port=invalid"],
+      ["--headless", "--port", "invalid"],
+    ]) {
+      const result = await new Promise<{
+        code: number | null;
+        stderr: string;
+      }>((resolve) => {
+        const proc = spawn("node", [scriptPath, ...args], {
+          cwd: projectRoot,
+        });
 
         let stderr = "";
         proc.stderr.on("data", (d) => {
@@ -67,12 +72,12 @@ test.describe("R14 & R16: Script Exit Codes and Symlink Resolution", () => {
         proc.on("close", (code) => {
           resolve({ code, stderr });
         });
-      },
-    );
+      });
 
-    // 失敗時に exit code 1 で終了すること
-    expect(result.code).toBe(1);
-    expect(result.stderr).toContain("Invalid --port");
+      // 失敗時に exit code 1 で終了すること
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain("Invalid --port");
+    }
   });
 
   test("R16: scripts/start.sh resolves symlink and sets working directory to project root", async () => {

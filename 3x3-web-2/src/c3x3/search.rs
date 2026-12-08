@@ -348,6 +348,9 @@ impl Search {
                         continue;
                     }
                     nf = self.mt.flip[flip as usize][m];
+                    if nf != 0 {
+                        continue;
+                    }
                 } else {
                     if self.pt.get_twist_slice(nt as usize, ns as usize) > next_depth {
                         continue;
@@ -502,6 +505,9 @@ impl Search {
                         continue;
                     }
                     nf = self.mt.flip[flip as usize][m];
+                    if nf != 0 {
+                        continue;
+                    }
                 } else {
                     if self.pt.get_twist_slice(nt as usize, ns as usize) > next_depth {
                         continue;

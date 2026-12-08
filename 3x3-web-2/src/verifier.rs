@@ -235,10 +235,15 @@ pub fn verify_result_data(
         return Err("解法の開始盤面が入力盤面と一致しません。".into());
     }
 
+    let mut prev_end = 0usize;
     for p in &data.phases {
         if p.name.trim().is_empty() || p.start > p.end || p.end > data.moves.len() {
             return Err("解法のフェーズ区間が不正です。".into());
         }
+        if p.start < prev_end {
+            return Err("解法のフェーズ区間が重複または逆順です。".into());
+        }
+        prev_end = p.end;
     }
 
     if initial_state.len() == 54 {

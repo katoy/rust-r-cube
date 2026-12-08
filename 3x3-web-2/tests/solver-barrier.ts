@@ -9,6 +9,10 @@ declare global {
       appState: AppStateMachine;
       store: CubeStore;
       getSolver(): SolverClient | undefined;
+      solve?: (timeoutMs?: number) => Promise<void>;
+      seek?: (target: number, animate?: boolean) => Promise<void>;
+      replace?: (state: string, reset?: boolean, centers?: number[]) => void;
+      [key: string]: unknown;
     };
     __solver_test_barrier__?: {
       release(): void;

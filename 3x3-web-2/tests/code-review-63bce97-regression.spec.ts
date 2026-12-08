@@ -216,7 +216,7 @@ test.describe("63bce97 レビュー指摘点 (F1〜F4) 回帰テスト", () => {
     await expect(preset).toBeDisabled();
     const before = await page.locator("#scene").getAttribute("data-state");
     await preset.evaluate((button: HTMLButtonElement) =>
-      button.onclick?.call(button, new MouseEvent("click")),
+      button.onclick?.call(button, new PointerEvent("click")),
     );
     expect(await page.locator("#scene").getAttribute("data-state")).toBe(
       before,

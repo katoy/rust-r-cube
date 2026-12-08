@@ -45,7 +45,8 @@ test.describe("カメラ入力 - 画像処理テスト", () => {
     for (const [name, images] of Object.entries(manifest)) {
       expect(images.viewA).toBeTruthy();
       expect(images.viewB).toBeTruthy();
-      expect([24, 54]).toContain(images.expectedState.length);
+      expect(images.expectedState).toBeDefined();
+      expect([24, 54]).toContain(images.expectedState!.length);
 
       const pathA = getTestImagePath(name, "A");
       const pathB = getTestImagePath(name, "B");
@@ -62,8 +63,8 @@ test.describe("カメラ入力 - 画像処理テスト", () => {
     const viewAPath = getTestImagePath("solved", "A");
     await page.locator("#camera-file-a").setInputFiles(viewAPath);
 
+    await expect(page.locator("#camera-status-a")).toContainText("読込完了");
     await expect(page.locator("#camera-canvas")).toBeVisible();
-    await page.waitForTimeout(300);
 
     const canvasBox = await page.locator("#camera-canvas").boundingBox();
     expect(canvasBox?.width).toBeGreaterThan(0);
@@ -79,14 +80,12 @@ test.describe("カメラ入力 - 画像処理テスト", () => {
 
     const viewAPath = getTestImagePath("solved", "A");
     await page.locator("#camera-file-a").setInputFiles(viewAPath);
-    await page.waitForTimeout(300);
 
     await expect(page.locator("#camera-status-a")).toContainText("読込完了");
     await expect(page.locator("#camera-drop-a")).toHaveClass(/has-file/);
 
     const viewBPath = getTestImagePath("solved", "B");
     await page.locator("#camera-file-b").setInputFiles(viewBPath);
-    await page.waitForTimeout(300);
 
     await expect(page.locator("#camera-status-b")).toContainText("読込完了");
     await expect(page.locator("#camera-drop-b")).toHaveClass(/has-file/);
@@ -154,7 +153,7 @@ test.describe("カメラ入力 - 画像処理テスト", () => {
 
     const viewAPath = getTestImagePath("solved", "A");
     await page.locator("#camera-file-a").setInputFiles(viewAPath);
-    await page.waitForTimeout(300);
+    await expect(page.locator("#camera-status-a")).toContainText("読込完了");
 
     // アップロード直後に自動検出されるため、キャプチャボタンが有効
     await expect(page.locator("#camera-capture")).not.toBeDisabled();
@@ -171,7 +170,6 @@ test.describe("カメラ入力 - 画像処理テスト", () => {
 
     // 画像Aの3面をそのままキャプチャ
     await page.locator("#camera-capture").click();
-    await page.waitForTimeout(100);
 
     // 読み取り完了後、入力済み進捗が 3/6 面になる
     await expect(page.locator("#camera-progress")).toContainText("3 / 6");
@@ -187,7 +185,7 @@ test.describe("カメラ入力 - 画像処理テスト", () => {
 
     const viewAPath = getTestImagePath("solved", "A");
     await page.locator("#camera-file-a").setInputFiles(viewAPath);
-    await page.waitForTimeout(300);
+    await expect(page.locator("#camera-status-a")).toContainText("読込完了");
 
     // クリアボタンを押してリセット
     await page.locator("#camera-clear-points").click();
@@ -204,9 +202,14 @@ test.describe("カメラ入力 - 画像処理テスト", () => {
     const scaleX = box.width / manifest.imageWidth;
     const scaleY = box.height / manifest.imageHeight;
 
-    for (const pt of outline) {
+    for (let i = 0; i < outline.length; i++) {
+      const pt = outline[i];
       await page.mouse.click(box.x + pt.x * scaleX, box.y + pt.y * scaleY);
-      await page.waitForTimeout(30);
+      if (i < 5) {
+        await expect(page.locator("#camera-help")).toContainText(
+          `${i + 1}/6点`,
+        );
+      }
     }
 
     // 6点指定後にキャプチャボタンが有効化
@@ -221,7 +224,8 @@ test.describe("カメラ入力 - 画像処理テスト", () => {
 
     const viewAPath = getTestImagePath("solved", "A");
     await page.locator("#camera-file-a").setInputFiles(viewAPath);
-    await page.waitForTimeout(300);
+    await expect(page.locator("#camera-status-a")).toContainText("読込完了");
+    await expect(page.locator("#camera-capture")).toBeEnabled();
 
     const canvas = page.locator("#camera-canvas");
     const box = await canvas.boundingBox();
@@ -241,7 +245,6 @@ test.describe("カメラ入力 - 画像処理テスト", () => {
 
     // 「角を自動検出」ボタンを押すと初期位置に再検出される
     await page.locator("#camera-detect").click();
-    await page.waitForTimeout(100);
     await expect(page.locator("#camera-capture")).not.toBeDisabled();
 
     // 中心点 (x=320, y=240 付近) をつかんでドラッグ微調整できる
@@ -264,7 +267,7 @@ test.describe("カメラ入力 - 画像処理テスト", () => {
 
     const viewAPath = getTestImagePath("solved", "A");
     await page.locator("#camera-file-a").setInputFiles(viewAPath);
-    await page.waitForTimeout(300);
+    await expect(page.locator("#camera-status-a")).toContainText("読込完了");
 
     // クリアして手動入力モードへ
     await page.locator("#camera-clear-points").click();
@@ -285,7 +288,7 @@ test.describe("カメラ入力 - 画像処理テスト", () => {
         box.x + outline[i].x * scaleX,
         box.y + outline[i].y * scaleY,
       );
-      await page.waitForTimeout(30);
+      await expect(page.locator("#camera-help")).toContainText(`${i + 1}/6点`);
     }
     await expect(page.locator("#camera-help")).toContainText("5/6点");
 
@@ -332,7 +335,7 @@ test.describe("カメラ入力 - 画像処理テスト", () => {
 
     // ビュー A をアップロード（U, R, F 面）
     await page.locator("#camera-file-a").setInputFiles(viewAPath);
-    await page.waitForTimeout(300);
+    await expect(page.locator("#camera-status-a")).toContainText("読込完了");
 
     await captureViewOnTestImage(page, "A");
 
@@ -341,7 +344,7 @@ test.describe("カメラ入力 - 画像処理テスト", () => {
 
     // ビュー B をアップロード（D, L, B 面）
     await page.locator("#camera-file-b").setInputFiles(viewBPath);
-    await page.waitForTimeout(300);
+    await expect(page.locator("#camera-status-b")).toContainText("読込完了");
 
     await captureViewOnTestImage(page, "B");
 
@@ -357,7 +360,7 @@ test.describe("カメラ入力 - 画像処理テスト", () => {
 
     const viewAPath = getTestImagePath("solved", "A");
     await page.locator("#camera-file-a").setInputFiles(viewAPath);
-    await page.waitForTimeout(300);
+    await expect(page.locator("#camera-status-a")).toContainText("読込完了");
 
     // クリアして未指定状態にする
     await page.locator("#camera-clear-points").click();
@@ -379,7 +382,7 @@ test.describe("カメラ入力 - 画像処理テスト", () => {
 
     const viewAPath = getTestImagePath("solved", "A");
     await page.locator("#camera-file-a").setInputFiles(viewAPath);
-    await page.waitForTimeout(300);
+    await expect(page.locator("#camera-status-a")).toContainText("読込完了");
 
     await expect(errorElement).toHaveText("");
 
@@ -532,11 +535,11 @@ test.describe("カメラ入力 - エンドツーエンドテスト（対角2方�
 
     const viewAPath = getTestImagePath("solved", "A");
     await page.locator("#camera-file-a").setInputFiles(viewAPath);
-    await page.waitForTimeout(300);
+    await expect(page.locator("#camera-status-a")).toContainText("読込完了");
+    await expect(page.locator("#camera-capture")).toBeEnabled();
 
     // 画像Aをキャプチャ（3面の各センターが認識され該当面U, F, Rとして設定される）
     await page.locator("#camera-capture").click();
-    await page.waitForTimeout(100);
 
     // 読み取り結果セクションが表示されている
     const resultSection = page.locator("#camera-result-section");
@@ -591,7 +594,7 @@ test.describe("カメラ入力 - エンドツーエンドテスト（対角2方�
 
     // 画像Aに実機写真をセット
     await page.locator("#camera-file-a").setInputFiles(realPhotoA);
-    await page.waitForTimeout(500);
+    await expect(page.locator("#camera-status-a")).toContainText("読込完了");
 
     // 外周6点が自動検出され、キャプチャボタンが有効
     const captureButton = page.locator("#camera-capture");
@@ -643,13 +646,15 @@ test.describe("カメラ入力 - エンドツーエンドテスト（対角2方�
 
     // 1. 画像Aをアップロードしてキャプチャ
     await page.locator("#camera-file-a").setInputFiles(realPhotoA);
-    await page.waitForTimeout(500);
+    await expect(page.locator("#camera-status-a")).toContainText("読込完了");
+    await expect(page.locator("#camera-capture")).toBeEnabled();
     await page.locator("#camera-capture").click();
     await expect(page.locator("#camera-progress")).toContainText("3 / 6 面");
 
     // 2. 画像Bをアップロード
     await page.locator("#camera-file-b").setInputFiles(realPhotoB);
-    await page.waitForTimeout(500);
+    await expect(page.locator("#camera-status-b")).toContainText("読込完了");
+    await expect(page.locator("#camera-capture")).toBeEnabled();
 
     // 画像Bの表示に切り替わっていることを確認
     await expect(page.locator("#camera-view-b")).toHaveAttribute(
@@ -686,18 +691,18 @@ test.describe("カメラ入力 - エンドツーエンドテスト（対角2方�
     // 画像Aをアップロード
     const viewAPath = getTestImagePath("solved", "A");
     await page.locator("#camera-file-a").setInputFiles(viewAPath);
-    await page.waitForTimeout(300);
+    await expect(page.locator("#camera-status-a")).toContainText("読込完了");
 
     // 6点自動検出されたら回転ボタンが活性化
     await expect(rotateBtn).toBeEnabled();
 
     // 1回目のクリックで頂点が60度回転
     await rotateBtn.click();
-    await page.waitForTimeout(100);
+    await expect(page.locator("#camera-capture")).toBeEnabled();
 
     // キーボード 'r' でも回転できる
     await page.keyboard.press("r");
-    await page.waitForTimeout(100);
+    await expect(page.locator("#camera-capture")).toBeEnabled();
 
     // クリアすると非活性になる
     await page.locator("#camera-clear-points").click();
@@ -722,13 +727,13 @@ test.describe("カメラ入力 - エンドツーエンドテスト（対角2方�
     // 画像Bタブに切り替えて画像Bをアップロード
     await page.locator("#camera-view-b").click();
     await page.locator("#camera-file-b").setInputFiles(realPhotoB);
-    await page.waitForTimeout(500);
+    await expect(page.locator("#camera-status-b")).toContainText("読込完了");
 
     // 枠を回転ボタンを押して逆Y字型（写真の稜線の向き）に合わせる
     const rotateBtn = page.locator("#camera-rotate-points");
     await expect(rotateBtn).toBeEnabled();
     await rotateBtn.click();
-    await page.waitForTimeout(300);
+    await expect(page.locator("#camera-capture")).toBeEnabled();
 
     // キャプチャ実行
     await page.locator("#camera-capture").click();

@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["node", "vite/client"],
+    "allowImportingTsExtensions": true,
+    "paths": {
+      "/web/*": ["./web/*"],
+      "/pkg/*": ["./pkg/*"]
+    }
+  },
+  "include": ["web", "tests", "playwright.config.ts", "vite.config.ts"]
+}

@@ -101,7 +101,10 @@ test.describe("HEAD 4a010ac Review Regressions", () => {
 
     // R を回して R' を回して完成状態に戻す
     await page.locator("button[data-move='R']").click();
-    await page.waitForTimeout(100);
+    await expect(page.locator("#scene")).not.toHaveAttribute(
+      "data-state",
+      SOLVED_2X2,
+    );
     await page.locator("#prime").click();
     await page.locator("button[data-move='R']").click();
 
@@ -121,9 +124,15 @@ test.describe("HEAD 4a010ac Review Regressions", () => {
 
     for (let i = 0; i < 3; i++) {
       await page.locator("#cube-type-2x2").click();
-      await page.waitForTimeout(50);
+      await expect(page.locator("#cube-type-2x2")).toHaveAttribute(
+        "aria-checked",
+        "true",
+      );
       await page.locator("#cube-type-3x3").click();
-      await page.waitForTimeout(50);
+      await expect(page.locator("#cube-type-3x3")).toHaveAttribute(
+        "aria-checked",
+        "true",
+      );
     }
 
     const state = await page.evaluate(() =>
@@ -155,7 +164,10 @@ test.describe("HEAD 4a010ac Review Regressions", () => {
       input.dispatchEvent(new Event("change", { bubbles: true }));
     }, jsonContent);
 
-    await page.waitForTimeout(200);
+    await expect(page.locator("#scene")).toHaveAttribute(
+      "data-state",
+      SOLVED_2X2,
+    );
     const currentState = await page.evaluate(() =>
       (window as any).cube_store?.getState(),
     );

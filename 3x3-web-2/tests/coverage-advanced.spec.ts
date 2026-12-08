@@ -3,6 +3,8 @@ import * as fs from "fs";
 import * as path from "path";
 import { fileURLToPath } from "url";
 
+const SOLVED = "UUUUUUUUURRRRRRRRRFFFFFFFFFDDDDDDDDDLLLLLLLLLBBBBBBBBB";
+
 // カバレッジレポート格納ディレクトリ
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -42,7 +44,10 @@ test.describe("Advanced E2E Coverage Tracking", () => {
       console.log("🎮 スクランブル実行...");
       const startScramble = Date.now();
       await page.locator("#scramble").click();
-      await page.waitForTimeout(300);
+      await expect(page.locator("#scene")).not.toHaveAttribute(
+        "data-state",
+        SOLVED,
+      );
       const scrambleState = await page
         .locator("#scene")
         .getAttribute("data-state");
@@ -79,12 +84,14 @@ test.describe("Advanced E2E Coverage Tracking", () => {
 
         // 最初の動きをクリック
         await page.locator(".solution-move").first().click();
-        await page.waitForTimeout(300);
+        await expect(page.locator("#step-count")).toContainText("1 /");
 
         // 最後の動きまでステップ
         if (solutionLength > 1) {
           await page.locator(".solution-move").last().click();
-          await page.waitForTimeout(300);
+          await expect(page.locator("#step-count")).toContainText(
+            `${solutionLength} / ${solutionLength}`,
+          );
         }
 
         operationLog.push({
@@ -101,7 +108,10 @@ test.describe("Advanced E2E Coverage Tracking", () => {
       console.log("🔄 リセット実行...");
       const startReset = Date.now();
       await page.locator("#reset").click();
-      await page.waitForTimeout(300);
+      await expect(page.locator("#scene")).toHaveAttribute(
+        "data-state",
+        SOLVED,
+      );
       operationLog.push({
         timestamp: startReset,
         operation: "reset",
@@ -355,12 +365,12 @@ test.describe("Advanced E2E Coverage Tracking", () => {
       console.log("🎯 向きモードを有効化...");
       await page.locator("#reduced-motion").check();
       await page.locator("#include-orientation").check();
-      await page.waitForTimeout(300);
+      await expect(page.locator("#include-orientation")).toBeChecked();
 
       // スクランブル
       const startScramble = Date.now();
       await page.locator("#scramble").click();
-      await page.waitForTimeout(500);
+      await expect(page.locator("#scramble-text")).not.toBeEmpty();
       operationLog.push({
         timestamp: startScramble,
         operation: "scramble_with_orientation",
@@ -392,12 +402,16 @@ test.describe("Advanced E2E Coverage Tracking", () => {
       console.log("🎯 向きモードを無効化...");
       await page.locator("#include-orientation").uncheck();
       await page.locator("#reset").click();
-      await page.waitForTimeout(300);
+      await expect(page.locator("#include-orientation")).not.toBeChecked();
+      await expect(page.locator("#scene")).toHaveAttribute(
+        "data-state",
+        SOLVED,
+      );
 
       // スクランブル（向きモード無効）
       const startScramble2 = Date.now();
       await page.locator("#scramble").click();
-      await page.waitForTimeout(500);
+      await expect(page.locator("#scramble-text")).not.toBeEmpty();
       operationLog.push({
         timestamp: startScramble2,
         operation: "scramble_without_orientation",

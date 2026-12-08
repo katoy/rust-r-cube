@@ -90,7 +90,7 @@ test("F04: replacement decode invalidates old guides and prevents old capture/ap
   await page.evaluate(() => {
     (window as any).__lastCamera.capture();
     (document.querySelector("#camera-apply") as HTMLButtonElement).onclick!(
-      new MouseEvent("click"),
+      new PointerEvent("click"),
     );
   });
   await expect(page.locator("#camera-progress")).toHaveText("3 / 6 面");

@@ -118,8 +118,8 @@ test.describe("R11, R12 & Preset Metadata Fixes", () => {
     // ここで遅延させていたプリセットのレスポンスを完了させる
     fulfillPromise();
 
-    // 少し待機してプリセットの後続処理を実行させる
-    await page.waitForTimeout(300);
+    // プリセットの後続処理（中断ステータス表示）が完了するまで待機
+    await expect(page.locator("#preset-status")).toContainText("優先");
 
     // 最終的なキューブ状態が手動操作後の状態を維持していること（solvedで上書きされていないこと）
     const finalState = await page.evaluate(() => {
@@ -128,7 +128,6 @@ test.describe("R11, R12 & Preset Metadata Fixes", () => {
     });
 
     expect(finalState).toBe(stateAfterEdit);
-    await expect(page.locator("#preset-status")).toContainText("優先");
   });
 
   test("Preset Metadata: easy-5-moves.json solution correctly solves scramble", async ({

@@ -1,6 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { ARROW_COLORS, inverse, FACES, EDGES } from "../web/model";
+import { waitForAnimationFrames } from "./test-utils";
 const SOLVED = "UUUUUUUUURRRRRRRRRFFFFFFFFFDDDDDDDDDLLLLLLLLLBBBBBBBBB";
 async function ready(page: Page) {
   await page.goto("/");
@@ -148,23 +149,30 @@ test("persistence, valid JSON import and invalid JSON rejection", async ({
 test("animation interruption, pause and speed changes do not corrupt state", async ({
   page,
 }) => {
+  await page.clock.install();
   await ready(page);
   await algorithm(page, "R U F D L");
   await page.locator("#solve").click();
   await expect(page.locator("#solution-content")).toBeVisible();
   await page.locator("#speed").selectOption("1000");
   await page.locator("#play").click();
-  await page.waitForTimeout(80);
+  await expect(page.locator("#play")).toHaveAttribute("aria-label", "一時停止");
+  await expect(page.locator("#step-count")).toContainText("1 /");
   await page.locator("#play").click();
   const paused = await state(page);
-  await page.waitForTimeout(1100);
+  await page.clock.runFor(1100);
+  await page.clock.resume();
   expect(await state(page)).toBe(paused);
   await page.locator("#speed").selectOption("250");
   await page.locator("#play").click();
-  await page.waitForTimeout(60);
+  await expect(page.locator("#play")).toHaveAttribute("aria-label", "一時停止");
+  await expect(page.locator("#scene")).not.toHaveAttribute(
+    "data-state",
+    paused!,
+  );
   await page.locator('[data-move="R"]').click();
   const manual = await state(page);
-  await page.waitForTimeout(1200);
+  await page.clock.runFor(1200);
   expect(await state(page)).toBe(manual);
   await expect(page.locator("#solution-empty")).toBeVisible();
 });
@@ -282,24 +290,67 @@ test("cancelled and outdated worker results cannot change the cube", async ({
       route.fulfill({
         contentType: "application/javascript",
         body: `
+    const pending = [];
+    let lastReq = null;
+    const gate = new BroadcastChannel('mock-solver-gate');
+    gate.onmessage = ({ data }) => {
+      if (data === 'release') {
+        while (pending.length > 0) {
+          const req = pending.shift();
+          lastReq = req;
+          postMessage({kind:'result',id:req.id,revision:req.revision,result:{state:'${SOLVED}',moves:[],states:['${SOLVED}'],elapsed_ms:1,nodes:1}});
+        }
+        gate.postMessage('released');
+      } else if (data === 'resend-stale' && lastReq) {
+        postMessage({kind:'result',id:lastReq.id,revision:lastReq.revision,result:{state:'${SOLVED}',moves:[],states:['${SOLVED}'],elapsed_ms:1,nodes:1}});
+        gate.postMessage('released');
+      }
+    };
     postMessage({kind:'ready',elapsed:1});
-    onmessage=({data})=>setTimeout(()=>postMessage({kind:'result',id:data.id,revision:data.revision,result:{state:'${SOLVED}',moves:[],states:['${SOLVED}'],elapsed_ms:1,nodes:1}}),2000);
+    onmessage = ({ data }) => {
+      if (data.kind === 'solve') {
+        pending.push({ id: data.id, revision: data.revision });
+      }
+    };
   `,
       }),
     );
+    const releaseMockWorker = async (
+      cmd: "release" | "resend-stale" = "release",
+    ) => {
+      await page.evaluate(
+        (command) =>
+          new Promise<void>((resolve) => {
+            const gate = new BroadcastChannel("mock-solver-gate");
+            gate.onmessage = ({ data }) => {
+              if (data === "released") {
+                gate.close();
+                resolve();
+              }
+            };
+            gate.postMessage(command);
+          }),
+        cmd,
+      );
+      await waitForAnimationFrames(page, 2);
+    };
     await ready(page);
     await page.locator("#scramble").click();
     await page.locator("#solve").click();
     await expect(page.locator("#cancel")).toBeVisible();
     await page.locator("#cancel").click();
     const cancelled = await state(page);
-    await page.waitForTimeout(2300);
+    await expect(page.locator("#engine-status")).toContainText("READY");
+    await releaseMockWorker("release");
     expect(await state(page)).toBe(cancelled);
     await expect(page.locator("#solution-empty")).toBeVisible();
-    await expect(page.locator("#engine-status")).toContainText("READY");
     await page.locator("#solve").click();
-    await page.locator("#reset").click();
-    await page.waitForTimeout(2300);
+    await expect(page.locator("#cancel")).toBeVisible();
+    const resetClick = page.locator("#reset").click();
+    await releaseMockWorker("release");
+    await resetClick;
+    await expect(page.locator("#engine-status")).toContainText("READY");
+    await releaseMockWorker("resend-stale");
     expect(await state(page)).toBe(SOLVED);
     await expect(page.locator("#solution-empty")).toBeVisible();
   } finally {
@@ -310,6 +361,7 @@ test("2D fallback remains operable without WebGL", async ({ page }) => {
   await page.addInitScript(() => {
     const original = HTMLCanvasElement.prototype.getContext;
     HTMLCanvasElement.prototype.getContext = function (
+      this: HTMLCanvasElement,
       type: string,
       ...args: unknown[]
     ) {
@@ -672,7 +724,15 @@ test("arrow orientations update correctly on all faces for all moves (U, R, F, D
   await ready(page);
   await page.locator("#reduced-motion").check();
 
-  const getArrowData = async () => {
+  const getArrowData = async (): Promise<
+    Array<{
+      stickerIdx: number;
+      color: number;
+      rotAngle: number;
+      kind: "corner" | "edge" | "center";
+      pieceIdx: number;
+    }>
+  > => {
     return page.evaluate(() => {
       const scene = (window as any).cube_scene;
       const arrows = scene?.getArrows() ?? [];
@@ -783,7 +843,15 @@ test("all 18 basic moves correctly update arrow orientations on all faces", asyn
   await ready(page);
   await page.locator("#reduced-motion").check();
 
-  const getArrowData = async () => {
+  const getArrowData = async (): Promise<
+    Array<{
+      stickerIdx: number;
+      color: number;
+      rotAngle: number;
+      kind: "corner" | "edge" | "center";
+      pieceIdx: number;
+    }>
+  > => {
     return page.evaluate(() => {
       const scene = (window as any).cube_scene;
       const arrows = scene?.getArrows() ?? [];
@@ -1086,7 +1154,7 @@ test("solver algorithm selection, persistence, and phase badges", async ({
   const cfopBadges = await page.locator(".phase-badge").allTextContents();
   expect(cfopBadges.length).toBeGreaterThan(0);
   const cfopNodes = await page.evaluate(
-    () => window.cube_store.getSolution()!.nodes,
+    () => window.cube_store!.getSolution()!.nodes,
   );
   expect(cfopNodes).toBeGreaterThan(0);
   await expect(page.locator("#solver-note")).toContainText(

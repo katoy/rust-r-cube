@@ -200,13 +200,13 @@ test("F13: disposing a rendered scene releases the actual shadow target", async 
     );
     const scene = window.cube_scene;
     if (!scene) throw new Error("Cube scene is unavailable");
-    let target: import("three").WebGLRenderTarget | null = null;
+    let target: import("three").RenderTarget | null = null;
     scene["scene"].traverse((object) => {
       if (object instanceof three.DirectionalLight && object.castShadow)
         target = object.shadow.map;
     });
     if (!target) throw new Error("Allocated shadow target is unavailable");
-    const shadowTarget: import("three").WebGLRenderTarget = target;
+    const shadowTarget: import("three").RenderTarget = target;
     let disposals = 0;
     shadowTarget.addEventListener("dispose", () => disposals++);
     const before = scene["renderer"].info.memory.textures;

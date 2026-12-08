@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { getTestImagePath } from "./test-utils";
+import { getTestImagePath, waitForAnimationFrames } from "./test-utils";
 
 test.describe("0bd0d8c Code Review Regression Tests (R01 - R04)", () => {
   test("R01: SW suppression or ?no-sw must not unregister unrelated SW registrations under other scopes", async ({
@@ -37,7 +37,11 @@ test.describe("0bd0d8c Code Review Regression Tests (R01 - R04)", () => {
     // ページを再読み込み (?no-sw)
     await page.reload();
     await expect(page.locator("#engine-status")).toContainText("READY");
-    await page.waitForTimeout(500);
+    await page.evaluate(async () => {
+      await navigator.serviceWorker.getRegistrations();
+      await navigator.serviceWorker.getRegistrations();
+    });
+    await waitForAnimationFrames(page, 2);
 
     // 別スコープの SW 登録が維持されていること
     const after = await page.evaluate(async () => {
@@ -61,7 +65,7 @@ test.describe("0bd0d8c Code Review Regression Tests (R01 - R04)", () => {
     await page.locator("#apply-algorithm").click();
 
     const scrambled = await page.evaluate(() =>
-      window.cube_store.getSnapshot(),
+      window.cube_store!.getSnapshot(),
     );
     expect(scrambled.state).not.toBe(
       "UUUUUUUUURRRRRRRRRFFFFFFFFFDDDDDDDDDLLLLLLLLLBBBBBBBBB",
@@ -69,7 +73,7 @@ test.describe("0bd0d8c Code Review Regression Tests (R01 - R04)", () => {
 
     // 2. 解法を求めて最後の手順へジャンプ
     await page.locator("#solve").click();
-    await page.waitForFunction(() => !!window.cube_store.getSolution());
+    await page.waitForFunction(() => !!window.cube_store!.getSolution());
     await page.locator("#last").click();
 
     // 3. 解法を閉じる
@@ -90,7 +94,9 @@ test.describe("0bd0d8c Code Review Regression Tests (R01 - R04)", () => {
     // 5. ページを再読み込みして復元されることを確認
     await page.reload();
     await expect(page.locator("#engine-status")).toContainText("READY");
-    const restored = await page.evaluate(() => window.cube_store.getSnapshot());
+    const restored = await page.evaluate(() =>
+      window.cube_store!.getSnapshot(),
+    );
     expect(restored.state).toBe(
       "UUUUUUUUURRRRRRRRRFFFFFFFFFDDDDDDDDDLLLLLLLLLBBBBBBBBB",
     );
@@ -139,7 +145,10 @@ test.describe("0bd0d8c Code Review Regression Tests (R01 - R04)", () => {
 
     // 古い撮影フレームのコールバックを完了させる
     await page.evaluate(() => (window as any).releaseCapturedFrame());
-    await page.waitForTimeout(300);
+    await waitForAnimationFrames(page, 2);
+    await page.waitForFunction(
+      () => !(window as any).__lastCamera?.imageLoader?.loading?.A,
+    );
 
     // 新しいファイル選択結果が保持されていること（古い撮影で上書きされない）
     const currentWidth = await page.evaluate(

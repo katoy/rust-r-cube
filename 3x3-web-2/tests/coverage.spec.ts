@@ -7,6 +7,7 @@ import {
   computeLineCoverage,
   computeMergedLineCoverage,
 } from "./coverage-calc";
+import { uploadCameraFile, waitForAnimationFrames } from "./test-utils";
 
 // カバレッジレポート格納ディレクトリ
 const __filename = fileURLToPath(import.meta.url);
@@ -1239,7 +1240,7 @@ test.describe("E2E Coverage with CDP", () => {
             ...rest: any[]
           ) {
             if (this.width <= 1600 && this.height < 20) {
-              cb(new Blob([1, 2, 3], { type: "image/jpeg" }));
+              cb(new Blob([new Uint8Array([1, 2, 3])], { type: "image/jpeg" }));
               return;
             }
             return origToBlob.call(this, cb, ...rest);
@@ -1579,7 +1580,7 @@ test.describe("E2E Coverage with CDP", () => {
 
         // --- cube-store.ts ---
         const { CubeStore } = await import("/web/cube-store.ts");
-        const store = new CubeStore(solved);
+        const store = new CubeStore();
         store.subscribe(() => {});
         store.getState();
         store.getCenterRotations();
@@ -2072,7 +2073,7 @@ test.describe("E2E Coverage with CDP", () => {
         const p2 = client.solve(solved, 2, 1000);
         p2.catch(() => {});
         // デフォルト引数での呼び出し
-        const pDef = client.solve(solved);
+        const pDef = client.solve(solved, 3, 1000);
         pDef.catch(() => {});
         // 準備完了前の呼び出しパス (!this.ready)
 
@@ -2278,7 +2279,7 @@ test.describe("E2E Coverage with CDP", () => {
         dummyHost.style.height = "400px";
         document.body.appendChild(dummyHost);
 
-        const scene = new sceneModule.CubeScene(dummyHost, () => {});
+        const scene = new sceneModule.CubeScene(dummyHost);
         scene.setViewPreset("front");
         scene.setViewPreset("top");
         scene.setViewPreset("right");
@@ -2302,9 +2303,15 @@ test.describe("E2E Coverage with CDP", () => {
         // 空状態表示 (385-387行: arrowGroup.visible = false)
         scene.show("");
 
-        // 矢印の表示・更新 (380-411行)
-        scene.show(solved, undefined, [0, 0, 0, 0, 0, 0], true);
-        scene.show(validScrambled, undefined, [1, 2, 3, 0, 1, 2], true);
+        // 矢印の表示・更新
+        const { getCellArrowInfo } = await import("/web/model.ts");
+        scene.show(solved);
+        scene.centerRotations = [1, 2, 3, 0, 1, 2];
+        scene.show(
+          validScrambled,
+          "",
+          getCellArrowInfo(validScrambled, [1, 2, 3, 0, 1, 2]),
+        );
 
         // contextlost イベント (97-98行)
         (scene as any).onContextLost(new Event("webglcontextlost"));
@@ -2351,7 +2358,10 @@ test.describe("E2E Coverage with CDP", () => {
       // (A) 基本UI操作
       await page.locator("#reduced-motion").check();
       await page.locator("#scramble").click();
-      await page.waitForTimeout(200);
+      await expect(page.locator("#scene")).not.toHaveAttribute(
+        "data-state",
+        SOLVED,
+      );
 
       // 手動回転ボタン (U, R, F, D, L, B) と修飾キー (prime, double)
       await page.locator("#prime").click();
@@ -2362,6 +2372,11 @@ test.describe("E2E Coverage with CDP", () => {
       await page.locator('.move-button[data-move="D"]').click();
       await page.locator('.move-button[data-move="L"]').click();
       await page.locator('.move-button[data-move="B"]').click();
+      await page.locator("#double").click();
+      await expect(page.locator("#double")).toHaveAttribute(
+        "aria-pressed",
+        "false",
+      );
 
       // Undo, Redo, リセット
       await page.locator("#undo").click();
@@ -2403,7 +2418,11 @@ test.describe("E2E Coverage with CDP", () => {
           }),
         ),
       });
-      await page.waitForTimeout(100);
+      await expect(page.locator("#file")).toHaveValue("");
+      await expect(page.locator("#scene")).toHaveAttribute(
+        "data-state",
+        SOLVED,
+      );
 
       // ファイル読み込みテスト (異常系: 不正な JSON データ)
       await page.locator("#file").setInputFiles({
@@ -2411,7 +2430,7 @@ test.describe("E2E Coverage with CDP", () => {
         mimeType: "application/json",
         buffer: Buffer.from(JSON.stringify({ version: 999 })),
       });
-      await page.waitForTimeout(100);
+      await expect(page.locator("#message")).toContainText("v1");
 
       // キーボードショートカット (u, r, f, d, l, b, Shift, keydown/keyup)
       await page.keyboard.press("u");
@@ -2454,18 +2473,23 @@ test.describe("E2E Coverage with CDP", () => {
 
       // プリセットタブ
       await page.locator("#tab-presets").click();
-      await page.waitForTimeout(200);
+      await expect(page.locator("#presets-panel")).toBeVisible();
       const firstPreset = page.locator(".preset-button").first();
       if (await firstPreset.isVisible()) {
         await firstPreset.click();
-        await page.waitForTimeout(200);
+        await expect(page.locator("#preset-status")).toContainText(
+          "読み込みました",
+        );
       }
 
       // 手順入力タブ
       await page.locator("#tab-moves").click();
       await page.locator("#algorithm").fill("R U R' U'");
       await page.locator("#apply-algorithm").click();
-      await page.waitForTimeout(200);
+      await expect(page.locator("#scene")).not.toHaveAttribute(
+        "data-state",
+        SOLVED,
+      );
 
       // 解く・再生操作
       await page.locator("#solve").click();
@@ -2486,13 +2510,23 @@ test.describe("E2E Coverage with CDP", () => {
       // 再生、一時停止、前手、次手、速度変更、コピー
       await page.locator("#speed").selectOption("250");
       await page.locator("#play").click();
-      // 再生完了まで待機 (R U R' U' の4手、250ms/手で約1.2秒)
-      await page.waitForTimeout(1400);
+      await expect(page.locator("#play")).toHaveAttribute(
+        "aria-label",
+        "自動再生",
+      );
+      await expect(page.locator("#scene")).toHaveAttribute(
+        "data-state",
+        SOLVED,
+      );
 
       // キーボードショートカットでの再生・シーク
+      await page.locator("#speed").selectOption("1000");
       await page.locator("body").click({ position: { x: 10, y: 10 } });
       await page.keyboard.press("Space");
-      await page.waitForTimeout(100);
+      await expect(page.locator("#play")).toHaveAttribute(
+        "aria-label",
+        "一時停止",
+      );
       await page.keyboard.press("Space");
 
       await page.keyboard.press("Home");
@@ -2514,16 +2548,21 @@ test.describe("E2E Coverage with CDP", () => {
       const btn2x2 = page.locator("#cube-type-2x2");
       if (await btn2x2.isVisible()) {
         await btn2x2.click();
-        await page.waitForTimeout(200);
+        await expect(btn2x2).toHaveAttribute("aria-checked", "true");
         // 2x2 プリセット選択（state 分岐と scramble 分岐の両方を網羅）
         await page.locator("#tab-presets").click();
-        await page.waitForTimeout(100);
+        await expect(page.locator("#presets-panel")).toBeVisible();
         const presets2x2 = page.locator("#preset-buttons button");
         if ((await presets2x2.count()) >= 2) {
-          await presets2x2.nth(0).click();
-          await page.waitForTimeout(100);
-          await presets2x2.nth(1).click();
-          await page.waitForTimeout(200);
+          for (const idx of [0, 1]) {
+            const btn = presets2x2.nth(idx);
+            const rawText = (await btn.textContent()) ?? "";
+            const label = rawText.replace(/^\S+\s+/, "").trim();
+            await btn.click();
+            await expect(page.locator("#preset-status")).toContainText(
+              label ? `${label} を読み込みました` : "読み込みました",
+            );
+          }
         }
         // 2x2 解く
         await page.locator("#solve").click();
@@ -2533,7 +2572,10 @@ test.describe("E2E Coverage with CDP", () => {
         await page.locator("#solution-close").click();
         // 3x3 に戻す
         await page.locator("#cube-type-3x3").click();
-        await page.waitForTimeout(200);
+        await expect(page.locator("#cube-type-3x3")).toHaveAttribute(
+          "aria-checked",
+          "true",
+        );
       }
 
       // CFOP で解いてフェーズバッジ (phase-badge) を描画
@@ -2565,7 +2607,10 @@ test.describe("E2E Coverage with CDP", () => {
         document.getElementById("cancel")?.click();
         document.getElementById("extended")?.click();
       });
-      await page.waitForTimeout(100);
+      await expect(page.locator("#cancel")).toBeHidden({ timeout: 15000 });
+      await expect(page.locator("#solver-algorithm")).toBeEnabled({
+        timeout: 15000,
+      });
 
       // ソルバーアルゴリズムを kociemba に戻す
       await page.locator("#solver-algorithm").selectOption("kociemba");
@@ -2863,8 +2908,7 @@ test.describe("E2E Coverage with CDP", () => {
           "画像ファイル（PNG、JPEG等）を選択してください。",
         );
 
-        await page.locator("#camera-file-a").setInputFiles(solvedA);
-        await page.waitForTimeout(300);
+        await uploadCameraFile(page, "A", solvedA);
 
         // 自動検出、ドラッグ（頂点＆中心点）、クリア、再検出、キャプチャ
         const canvas = page.locator("#camera-canvas");
@@ -2893,7 +2937,7 @@ test.describe("E2E Coverage with CDP", () => {
 
         await expect(page.locator("#camera-capture")).toBeEnabled();
         await page.locator("#camera-capture").click();
-        await page.waitForTimeout(200);
+        await expect(page.locator("#camera-progress")).toContainText("3 / 6");
 
         // 結果パレットでステッカー塗り
         const cameraPaletteBtn = page.locator("#camera-palette button").first();
@@ -3065,15 +3109,15 @@ test.describe("E2E Coverage with CDP", () => {
           }
         });
 
-        await page.locator("#camera-file-a").setInputFiles(solvedA);
+        await uploadCameraFile(page, "A", solvedA);
         await expect(page.locator("#camera-capture")).toBeEnabled();
         await page.locator("#camera-capture").click();
-        await page.waitForTimeout(200);
+        await expect(page.locator("#camera-progress")).toContainText("3 / 6");
 
-        await page.locator("#camera-file-b").setInputFiles(solvedB);
+        await uploadCameraFile(page, "B", solvedB);
         await expect(page.locator("#camera-capture")).toBeEnabled();
         await page.locator("#camera-capture").click();
-        await page.waitForTimeout(200);
+        await expect(page.locator("#camera-progress")).toContainText("6 / 6");
 
         // ライブカメラ起動・撮影・停止
         const liveBtn = page.locator("#camera-live-stream");
@@ -3081,8 +3125,22 @@ test.describe("E2E Coverage with CDP", () => {
           await liveBtn.click();
           const takePhoto = page.locator("#camera-take-photo");
           await expect(takePhoto).toBeVisible({ timeout: 5000 });
+          const prevPhotoSrc = await page.evaluate(
+            () => (window as any).__lastCamera?.imageB?.src ?? null,
+          );
           await takePhoto.click();
-          await page.waitForTimeout(100);
+          await expect(liveBtn).toBeVisible();
+          if (prevPhotoSrc) {
+            await page.waitForFunction(
+              (oldSrc) =>
+                (window as any).__lastCamera?.imageB?.src !== oldSrc &&
+                !(window as any).__lastCamera?.imageLoader?.loading?.B,
+              prevPhotoSrc,
+            );
+          }
+          await expect(page.locator("#camera-status-b")).toContainText(
+            "読込完了",
+          );
           // 撮影後は自動停止するため、再度起動して手動停止ボタンもテスト
           if (await liveBtn.isVisible()) {
             await liveBtn.click();
@@ -3091,10 +3149,10 @@ test.describe("E2E Coverage with CDP", () => {
             await stopStream.click();
           }
           // ライブ撮影によりビューBが再読取待ちとなったため、solvedB を再キャプチャして6面揃える
-          await page.locator("#camera-file-b").setInputFiles(solvedB);
+          await uploadCameraFile(page, "B", solvedB);
           await expect(page.locator("#camera-capture")).toBeEnabled();
           await page.locator("#camera-capture").click();
-          await page.waitForTimeout(200);
+          await expect(page.locator("#camera-progress")).toContainText("6 / 6");
         }
 
         // 色入力へ反映
@@ -3127,15 +3185,15 @@ test.describe("E2E Coverage with CDP", () => {
           "../test-images",
           manifest.images.partial.viewB,
         );
-        await page.locator("#camera-file-a").setInputFiles(partialA);
-        await page.waitForTimeout(300);
+        await uploadCameraFile(page, "A", partialA);
+        await expect(page.locator("#camera-capture")).toBeEnabled();
         await page.locator("#camera-capture").click();
-        await page.waitForTimeout(200);
+        await expect(page.locator("#camera-progress")).toContainText("3 / 6");
 
-        await page.locator("#camera-file-b").setInputFiles(partialB);
-        await page.waitForTimeout(300);
+        await uploadCameraFile(page, "B", partialB);
+        await expect(page.locator("#camera-capture")).toBeEnabled();
         await page.locator("#camera-capture").click();
-        await page.waitForTimeout(200);
+        await expect(page.locator("#camera-progress")).toContainText("6 / 6");
 
         await page.locator("#camera-apply").click();
         await expect(page.locator("#editor")).toBeVisible();
@@ -3424,7 +3482,7 @@ test.describe("E2E Coverage with CDP", () => {
       // 1. 視点プリセットボタン (489-490行)
       for (const btn of await page.locator(".view-preset-btn").all()) {
         await btn.click();
-        await page.waitForTimeout(20);
+        await waitForAnimationFrames(page, 1);
       }
       await page.locator("#view-reset").click();
 
@@ -3436,8 +3494,13 @@ test.describe("E2E Coverage with CDP", () => {
       const pBtns = page.locator("#preset-buttons button");
       const pCount = await pBtns.count();
       for (let i = 0; i < pCount; i++) {
-        await pBtns.nth(i).click({ force: true });
-        await page.waitForTimeout(30);
+        const btn = pBtns.nth(i);
+        const rawText = (await btn.textContent()) ?? "";
+        const label = rawText.replace(/^\S+\s+/, "").trim();
+        await btn.click({ force: true });
+        await expect(page.locator("#preset-status")).toContainText(
+          label ? `✓ ${label} を読み込みました` : "読み込みました",
+        );
       }
 
       // 3. プリセット割り込み・エラー・無効データ処理
@@ -3498,17 +3561,28 @@ test.describe("E2E Coverage with CDP", () => {
       // 4. 手動回転による完成判定 (327-328行)
       await page.locator("#tab-scramble").click();
       await page.locator('[data-move="U"]').click();
-      await page.waitForTimeout(150);
+      await expect(page.locator("#scene")).not.toHaveAttribute(
+        "data-state",
+        SOLVED,
+      );
       await page.locator("#prime").click();
       await page.locator('[data-move="U"]').click(); // U' で完成に戻り sound.playSuccess() が呼ばれる
-      await page.waitForTimeout(150);
+      await expect(page.locator("#scene")).toHaveAttribute(
+        "data-state",
+        SOLVED,
+      );
       await page.locator("#prime").click();
 
       // 5. 1手解法の探索・再生完走・コピー (302-306, 531行)
       await page.locator('[data-move="U"]').click();
-      await page.waitForTimeout(150);
+      await expect(page.locator("#scene")).not.toHaveAttribute(
+        "data-state",
+        SOLVED,
+      );
       await page.locator("#solve").click();
-      await page.waitForTimeout(600);
+      await expect(page.locator("#solution-content")).toBeVisible({
+        timeout: 10000,
+      });
 
       // 解法ステップ選択 (303-306行)
       const stepBtns = page.locator(".step-btn");
@@ -3544,7 +3618,11 @@ test.describe("E2E Coverage with CDP", () => {
       if (await playBtn.isEnabled()) {
         await page.selectOption("#speed", "250");
         await playBtn.click();
-        await page.waitForTimeout(600);
+        await expect(playBtn).toHaveAttribute("aria-label", "自動再生");
+        await expect(page.locator("#scene")).toHaveAttribute(
+          "data-state",
+          SOLVED,
+        );
       }
 
       // モバイル画面幅でのスクロール処理 (280-285行)
@@ -3560,7 +3638,10 @@ test.describe("E2E Coverage with CDP", () => {
       const uBtn = page.locator('[data-move="U"]');
       await expect(uBtn).toBeVisible();
       await uBtn.click();
-      await page.waitForTimeout(100);
+      await expect(page.locator("#scene")).not.toHaveAttribute(
+        "data-state",
+        SOLVED,
+      );
       await page.locator("#solve").click();
       await expect(page.locator("#solution-content")).toBeVisible({
         timeout: 10000,

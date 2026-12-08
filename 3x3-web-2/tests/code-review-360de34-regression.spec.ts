@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { waitForAnimationFrames } from "./test-utils";
 
 const SOLVED = "UUUUUUUUURRRRRRRRRFFFFFFFFFDDDDDDDDDLLLLLLLLLBBBBBBBBB";
 const SUPERFLIP_STATE =
@@ -61,7 +62,9 @@ test.describe("360de34 レビュー指摘点 (F1〜F5) 回帰テスト", () => {
     });
 
     await page.locator("#solve").click();
-    await page.waitForTimeout(300);
+    await expect(page.locator("#solver-note")).toHaveText(
+      "探索できませんでした",
+    );
 
     const errorMessage = await page.locator("#message").textContent();
     const solverNote = await page.locator("#solver-note").textContent();
@@ -147,7 +150,8 @@ test.describe("360de34 レビュー指摘点 (F1〜F5) 回帰テスト", () => {
       fileInput.dispatchEvent(new Event("change"));
     });
 
-    await page.waitForTimeout(200);
+    await expect(page.locator("#file")).toHaveValue("");
+    await waitForAnimationFrames(page, 2);
 
     // 探索が継続中であること（キャンセルボタンが表示されたまま、局面がSuperflipのまま）
     const cancelVisible = await page.locator("#cancel").isVisible();

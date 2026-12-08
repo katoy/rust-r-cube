@@ -3212,3 +3212,35 @@ fn test_r2_unnormalized_initial_centers_are_normalized() {
     .unwrap();
     crate::verifier::verify_result_data(&r_state, true, Some([4, 1, 0, 0, -8, 0]), &r_res).unwrap();
 }
+
+#[test]
+fn test_phase3a_rust_hardening_guards() {
+    use crate::{verifier::verify_result_data, PhaseInfo, ResultData};
+
+    // 1. O-3 F3: parse_initial_centers の 64 文字超拒否
+    let too_long_centers = format!("0,0,0,0,0,{}", "0".repeat(60));
+    assert!(crate::parse_initial_centers(Some(&too_long_centers)).is_err());
+
+    // 2. O-3: verifier が重複・逆順 phases を拒否すること
+    let r_state = crate::apply_moves_core(SOLVED, "R2").unwrap().state;
+    let base = crate::solve_state_with_algorithm(&r_state, 2000, false, None, "kociemba").unwrap();
+    assert!(!base.moves.is_empty());
+
+    let mut overlapping_phases = ResultData {
+        phases: vec![
+            PhaseInfo {
+                name: "p1".to_string(),
+                start: 0,
+                end: base.moves.len(),
+            },
+            PhaseInfo {
+                name: "p2".to_string(),
+                start: 0,
+                end: base.moves.len(),
+            },
+        ],
+        ..base
+    };
+    assert!(verify_result_data(&r_state, false, None, &overlapping_phases).is_err());
+    overlapping_phases.phases.clear();
+}

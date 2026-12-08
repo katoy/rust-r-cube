@@ -169,7 +169,7 @@ fn g3_table() -> &'static G3Table {
         let mut g4_cp_sp_dist: Box<[u8; 2304]> =
             vec![255u8; 2304].into_boxed_slice().try_into().unwrap();
         g4_cp_sp_dist[0] = 0;
-        let mut q4 = VecDeque::with_capacity(1152);
+        let mut q4 = VecDeque::with_capacity(2304);
         q4.push_back((0u8, 0u8));
         while let Some((cp_id, sp)) = q4.pop_front() {
             let d = g4_cp_sp_dist[cp_id as usize * 24 + sp as usize];

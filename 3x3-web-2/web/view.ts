@@ -189,9 +189,13 @@ export function net(
       if (active === f) cell.classList.add("active-face");
       const row = Math.floor(i / size) + 1;
       const col = (i % size) + 1;
+      const dirSuffix =
+        size === 3 && i === 4 && centers
+          ? ` 向き${["↑", "→", "↓", "←"][centers[f]]}`
+          : "";
       cell.setAttribute(
         "aria-label",
-        `${FACE_NAMES[face]} ${row}行${col}列 ${NAMES[state[cellIndex]] ?? "未入力"}`,
+        `${FACE_NAMES[face]} ${row}行${col}列 ${NAMES[state[cellIndex]] ?? "未入力"}${dirSuffix}`,
       );
       if (editable) {
         (cell as HTMLButtonElement).disabled = size === 3 && i === 4;

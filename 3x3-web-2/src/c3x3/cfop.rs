@@ -562,7 +562,7 @@ fn solve_pll(cube: &RawCube, state: &mut SolverState) -> Result<Vec<usize>, Stri
     let mut queue = std::collections::VecDeque::new();
     let mut seen = std::collections::HashSet::new();
     seen.insert(current);
-    queue.push_back((current, Vec::new(), 0usize));
+    queue.push_back((current, Vec::<usize>::new(), 0usize));
     let mut found_path = None;
 
     while let Some((c, path, count)) = queue.pop_front() {
@@ -612,7 +612,7 @@ fn solve_pll(cube: &RawCube, state: &mut SolverState) -> Result<Vec<usize>, Stri
     let mut queue = std::collections::VecDeque::new();
     let mut seen = std::collections::HashSet::new();
     seen.insert(current);
-    queue.push_back((current, Vec::new(), 0usize));
+    queue.push_back((current, Vec::<usize>::new(), 0usize));
     let mut found_path = None;
 
     while let Some((c, path, count)) = queue.pop_front() {
@@ -626,7 +626,7 @@ fn solve_pll(cube: &RawCube, state: &mut SolverState) -> Result<Vec<usize>, Stri
                 let next = apply(&c, op);
                 if seen.insert(next) {
                     let mut next_path = path.clone();
-                    next_path.extend(op.clone());
+                    next_path.extend(op);
                     queue.push_back((next, next_path, count + 1));
                 }
             }

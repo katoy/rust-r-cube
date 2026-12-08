@@ -1,5 +1,16 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
+
+async function settleButtonAnimations(locator: Locator): Promise<void> {
+  await locator.evaluate(async (el) => {
+    await new Promise((r) =>
+      requestAnimationFrame(() => requestAnimationFrame(r)),
+    );
+    await Promise.all(
+      el.getAnimations().map((a) => a.finished.catch(() => {})),
+    );
+  });
+}
 
 async function readGraphColors(page: Page): Promise<string> {
   return page.evaluate(() => {
@@ -158,10 +169,12 @@ test.describe("Permutation Graph Visualization", () => {
     await bothBtn.click();
     await page.locator("#cube-type-2x2").click();
     await expect(stageViews).toHaveAttribute("data-view-mode", "both");
-    await expect(page.locator("#cube-type-2x2")).toHaveCSS(
-      "background-color",
-      "rgb(196, 237, 148)",
+    await expect(page.locator("#cube-type-2x2")).toHaveAttribute(
+      "aria-checked",
+      "true",
     );
+    await expect(page.locator("#cube-type-2x2")).toHaveClass(/active/);
+    await settleButtonAnimations(page.locator("#cube-type-2x2"));
     axeResults = await new AxeBuilder({ page }).analyze();
     expect(axeResults.violations).toEqual([]);
   });
@@ -271,19 +284,23 @@ test.describe("Permutation Graph Visualization", () => {
     await expect(page.locator("#live-net .sticker-arrow")).toHaveCount(0);
     const solved2x2 = "UUUURRRRFFFFDDDDLLLLBBBB";
     expect(await readLiveNetColors()).toBe(solved2x2);
-    await expect(page.locator("#cube-type-2x2")).toHaveCSS(
-      "background-color",
-      "rgb(196, 237, 148)",
+    await expect(page.locator("#cube-type-2x2")).toHaveAttribute(
+      "aria-checked",
+      "true",
     );
+    await expect(page.locator("#cube-type-2x2")).toHaveClass(/active/);
+    await settleButtonAnimations(page.locator("#cube-type-2x2"));
     axeResults = await new AxeBuilder({ page }).analyze();
     expect(axeResults.violations).toEqual([]);
 
     // 展開図のみ表示に切り替え、アクセシビリティ確認＆リロード後も維持されること
     await page.locator("#cube-type-3x3").click();
-    await expect(page.locator("#cube-type-3x3")).toHaveCSS(
-      "background-color",
-      "rgb(196, 237, 148)",
+    await expect(page.locator("#cube-type-3x3")).toHaveAttribute(
+      "aria-checked",
+      "true",
     );
+    await expect(page.locator("#cube-type-3x3")).toHaveClass(/active/);
+    await settleButtonAnimations(page.locator("#cube-type-3x3"));
     await modeGraphBtn.click();
     await expect(page.locator("#stage-views")).toHaveAttribute(
       "data-view-mode",

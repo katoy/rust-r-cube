@@ -27,6 +27,7 @@ async function ensureInitialized(module?: WebAssembly.Module): Promise<void> {
       ready = true;
       send({ kind: "ready", elapsed: performance.now() - before });
     } catch (error) {
+      initPromise = undefined;
       send({
         kind: "init-error",
         error: `エンジンを読み込めませんでした。${String(error)}`,
@@ -40,7 +41,7 @@ async function ensureInitialized(module?: WebAssembly.Module): Promise<void> {
 function handleSolve(data: Request) {
   try {
     const includeOrientation = data.includeOrientation !== false;
-    const is2x2 = data.state.length === 24;
+    const is2x2 = data.cubeType === "2x2" || data.state.length === 24;
     const algo = data.algorithm || (is2x2 ? "optimal" : "kociemba");
 
     const centersStr =
@@ -72,11 +73,29 @@ function handleSolve(data: Request) {
 }
 
 self.onmessage = async ({ data }: MessageEvent<WorkerMessage>) => {
+  if (!data || typeof data !== "object") return;
   if (data.kind === "init") {
     try {
       await ensureInitialized(data.module);
     } catch {
       // init-error already posted inside ensureInitialized
+    }
+    return;
+  }
+  if (data.kind !== "solve") return;
+  if (
+    typeof data.id !== "number" ||
+    typeof data.revision !== "number" ||
+    typeof data.state !== "string" ||
+    typeof data.budget !== "number"
+  ) {
+    if (typeof data.id === "number" && typeof data.revision === "number") {
+      send({
+        kind: "result",
+        id: data.id,
+        revision: data.revision,
+        error: "不正な探索リクエスト形式です。",
+      });
     }
     return;
   }

@@ -56,12 +56,14 @@ export function setupKeyboardShortcuts(
       }
     } else if (
       event.code === "Space" &&
+      options.getSolutionLength() !== undefined &&
       !(event.target instanceof HTMLButtonElement)
     ) {
       event.preventDefault();
       void options.onPlay();
     } else if (
       (event.key === "ArrowLeft" || event.key === "ArrowRight") &&
+      options.getSolutionLength() !== undefined &&
       !(event.target instanceof HTMLButtonElement) &&
       !(
         event.target instanceof HTMLElement &&

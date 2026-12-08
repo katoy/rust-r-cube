@@ -4,11 +4,11 @@ import {
   countPieceOrientations,
 } from "./model";
 
-export function setupArrowLegend() {
+export function setupArrowLegend(): () => void {
   const legendBtn = document.getElementById("arrow-legend-btn");
   const popover = document.getElementById("arrow-legend-popover");
   const closeBtn = document.getElementById("arrow-legend-close");
-  if (!legendBtn || !popover) return;
+  if (!legendBtn || !popover) return () => {};
 
   const togglePopover = (open?: boolean) => {
     const willOpen = open ?? popover.hidden;
@@ -16,28 +16,41 @@ export function setupArrowLegend() {
     legendBtn.setAttribute("aria-expanded", String(willOpen));
   };
 
-  legendBtn.addEventListener("click", (e) => {
+  const onLegendBtnClick = (e: Event) => {
     e.stopPropagation();
     togglePopover();
-  });
+  };
 
-  closeBtn?.addEventListener("click", (e) => {
+  const onCloseBtnClick = (e: Event) => {
     e.stopPropagation();
     togglePopover(false);
-  });
+    legendBtn.focus();
+  };
 
-  document.addEventListener("click", (e) => {
+  const onDocumentClick = (e: MouseEvent) => {
     if (!popover.hidden && !popover.contains(e.target as Node)) {
       togglePopover(false);
     }
-  });
+  };
 
-  document.addEventListener("keydown", (e) => {
+  const onDocumentKeyDown = (e: KeyboardEvent) => {
     if (e.key === "Escape" && !popover.hidden) {
       togglePopover(false);
       legendBtn.focus();
     }
-  });
+  };
+
+  legendBtn.addEventListener("click", onLegendBtnClick);
+  closeBtn?.addEventListener("click", onCloseBtnClick);
+  document.addEventListener("click", onDocumentClick);
+  document.addEventListener("keydown", onDocumentKeyDown);
+
+  return () => {
+    legendBtn.removeEventListener("click", onLegendBtnClick);
+    closeBtn?.removeEventListener("click", onCloseBtnClick);
+    document.removeEventListener("click", onDocumentClick);
+    document.removeEventListener("keydown", onDocumentKeyDown);
+  };
 }
 
 export function updateArrowLegend(

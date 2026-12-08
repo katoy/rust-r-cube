@@ -78,7 +78,9 @@ export function saveBuildManifest(rootDir, distDir, inputs) {
     const data = Object.fromEntries(inputs.entries());
     fs.writeFileSync(manifestPath, JSON.stringify(data, null, 2), "utf-8");
   } catch (err) {
-    console.warn("⚠️ ビルドマニフェストの保存に失敗しました:", err.message);
+    throw new Error(`ビルドマニフェストの保存に失敗しました: ${err.message}`, {
+      cause: err,
+    });
   }
 }
 

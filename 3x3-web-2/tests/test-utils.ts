@@ -49,11 +49,14 @@ export interface ImageManifestData {
  */
 export function loadFullManifest(): ImageManifestData {
   const manifestPath = path.join(TEST_IMAGES_DIR, "manifest.json");
-  if (!fs.existsSync(manifestPath)) {
-    const scriptPath = path.resolve(
-      __dirname,
-      "../scripts/generate-test-images.js",
-    );
+  const scriptPath = path.resolve(
+    __dirname,
+    "../scripts/generate-test-images.js",
+  );
+  const needsGenerate =
+    !fs.existsSync(manifestPath) ||
+    fs.statSync(scriptPath).mtimeMs > fs.statSync(manifestPath).mtimeMs;
+  if (needsGenerate) {
     execSync(`node "${scriptPath}"`, { stdio: "pipe" });
   }
   return JSON.parse(fs.readFileSync(manifestPath, "utf-8"));

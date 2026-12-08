@@ -14,8 +14,17 @@ const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, "..");
 const distDir = path.join(rootDir, "dist");
 
-const portArg = process.argv.find((arg) => arg.startsWith("--port="));
-const PORT = portArg ? Number(portArg.slice("--port=".length)) : 4173;
+let rawPort;
+const eqPortArg = process.argv.find((arg) => arg.startsWith("--port="));
+if (eqPortArg) {
+  rawPort = eqPortArg.slice("--port=".length);
+} else {
+  const portFlagIdx = process.argv.indexOf("--port");
+  if (portFlagIdx !== -1) {
+    rawPort = process.argv[portFlagIdx + 1] ?? "";
+  }
+}
+const PORT = rawPort !== undefined ? Number(rawPort) : 4173;
 const BASE_URL = `http://127.0.0.1:${PORT}/`;
 
 // 1. ビルド成果物の確認（存在しない場合、またはソースが更新・追加・削除されている場合は自動ビルド）
@@ -298,16 +307,30 @@ async function main() {
 
   let serverProc = null;
   let browser = null;
+  let cleaningUp = false;
 
   const cleanup = async (exitCode = 0) => {
+    if (cleaningUp) return;
+    cleaningUp = true;
     console.log("\n🧹 終了処理を実行中...");
     if (browser) {
       try {
         await browser.close();
       } catch {}
     }
-    if (serverProc) {
-      serverProc.kill();
+    if (
+      serverProc &&
+      serverProc.exitCode === null &&
+      serverProc.signalCode === null
+    ) {
+      await new Promise((resolve) => {
+        const timer = setTimeout(resolve, 2000);
+        serverProc.once("exit", () => {
+          clearTimeout(timer);
+          resolve();
+        });
+        serverProc.kill();
+      });
     }
     const numericCode =
       typeof exitCode === "number"

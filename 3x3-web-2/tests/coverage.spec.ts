@@ -660,6 +660,52 @@ test.describe("E2E Coverage with CDP", () => {
         window.dispatchEvent(new Event("pagehide"));
         cleanupKb();
 
+        // --- arrow-legend.ts ---
+        const legendMod = await import("/web/arrow-legend.ts");
+        const origLegendBtn = document.getElementById("arrow-legend-btn");
+        const origLegendPopover = document.getElementById(
+          "arrow-legend-popover",
+        );
+        const origLegendClose = document.getElementById("arrow-legend-close");
+        const testLegendBtn = document.createElement("button");
+        const testLegendPopover = document.createElement("div");
+        const testLegendClose = document.createElement("button");
+        testLegendPopover.hidden = true;
+        try {
+          if (origLegendBtn) origLegendBtn.id = "__orig-arrow-legend-btn";
+          if (origLegendPopover)
+            origLegendPopover.id = "__orig-arrow-legend-popover";
+          if (origLegendClose) origLegendClose.id = "__orig-arrow-legend-close";
+          testLegendBtn.id = "arrow-legend-btn";
+          testLegendPopover.id = "arrow-legend-popover";
+          testLegendClose.id = "arrow-legend-close";
+          testLegendPopover.appendChild(testLegendClose);
+          document.body.append(testLegendBtn, testLegendPopover);
+
+          const cleanupLegend = legendMod.setupArrowLegend();
+          testLegendBtn.click();
+          if (testLegendPopover.hidden) {
+            throw new Error("expected popover to open before cleanup");
+          }
+          testLegendClose.click();
+          if (!testLegendPopover.hidden) {
+            throw new Error("expected closeBtn to hide popover");
+          }
+          cleanupLegend();
+          testLegendBtn.click();
+          if (!testLegendPopover.hidden) {
+            throw new Error(
+              "expected popover click listener to be removed after cleanup",
+            );
+          }
+        } finally {
+          testLegendBtn.remove();
+          testLegendPopover.remove();
+          if (origLegendBtn) origLegendBtn.id = "arrow-legend-btn";
+          if (origLegendPopover) origLegendPopover.id = "arrow-legend-popover";
+          if (origLegendClose) origLegendClose.id = "arrow-legend-close";
+        }
+
         // --- url-params.ts ---
         const urlParams = await import("/web/url-params.ts");
         urlParams.parseUrlParams(

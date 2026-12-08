@@ -51,7 +51,7 @@ fi
 
 # wasm 成果物の存在確認およびソース更新日時（鮮度）確認
 needs_wasm_build() {
-  if [ ! -f "pkg/cube_studio_bg.wasm" ]; then
+  if [ ! -f "pkg/cube_studio_bg.wasm" ] || [ ! -f "pkg/cube_studio.js" ]; then
     return 0
   fi
   if [ "Cargo.toml" -nt "pkg/cube_studio_bg.wasm" ] || [ "Cargo.lock" -nt "pkg/cube_studio_bg.wasm" ] || [ "build.rs" -nt "pkg/cube_studio_bg.wasm" ]; then

@@ -6,9 +6,13 @@ on:
   pull_request:
     branches: ["main", "master"]
 
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
 jobs:
-  build:
-    name: Build & Test
+  build-monorepo:
+    name: Build Monorepo (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
@@ -47,14 +51,29 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-sccache-
 
-      - name: Cache target directory
+      - name: Cache target directory (2x2)
         uses: actions/cache@v4
-        id: cargo-target
         with:
-          path: target
-          key: ${{ runner.os }}-cargo-target-${{ matrix.rust }}-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml') }}
+          path: 2x2/target
+          key: ${{ runner.os }}-cargo-target-2x2-${{ hashFiles('2x2/Cargo.lock', '2x2/Cargo.toml') }}
           restore-keys: |
-            ${{ runner.os }}-cargo-target-${{ matrix.rust }}-
+            ${{ runner.os }}-cargo-target-2x2-
+
+      - name: Cache target directory (2x2-web)
+        uses: actions/cache@v4
+        with:
+          path: 2x2-web/target
+          key: ${{ runner.os }}-cargo-target-2x2-web-${{ hashFiles('2x2-web/Cargo.lock', '2x2-web/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-target-2x2-web-
+
+      - name: Cache target directory (3x3-web)
+        uses: actions/cache@v4
+        with:
+          path: 3x3-web/target
+          key: ${{ runner.os }}-cargo-target-3x3-web-${{ hashFiles('3x3-web/Cargo.lock', '3x3-web/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-target-3x3-web-
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -65,7 +84,6 @@ jobs:
         if: steps.sccache-bin.outputs.cache-hit != 'true'
         shell: bash
         run: |
-          # restore-keys の部分一致で sccache が復元済みの場合は再インストールしない
           command -v sccache || cargo install sccache --locked
 
       - name: Show rustc and sccache
@@ -80,7 +98,6 @@ jobs:
           cd 2x2 && cargo fetch --locked || true
           cd ../2x2-web && cargo fetch --locked || true
           cd ../3x3-web && cargo fetch --locked || true
-          cd ../3x3-web-2 && cargo fetch --locked || true
 
       - name: Build
         shell: bash
@@ -95,7 +112,6 @@ jobs:
           cd 2x2 && cargo build --verbose
           cd ../2x2-web && cargo build --verbose
           cd ../3x3-web && cargo build --verbose
-          cd ../3x3-web-2 && cargo build --verbose
 
       - name: Test
         shell: bash
@@ -110,5 +126,40 @@ jobs:
           cd 2x2 && cargo test --verbose
           cd ../2x2-web && cargo test --verbose
           cd ../3x3-web && cargo test --verbose
-          # 探索時間予算を前提としたテストがあるため release で実行する
-          cd ../3x3-web-2 && cargo test --release --verbose
+
+  build-3x3-web-2:
+    name: Build 3x3-web-2 (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    env:
+      RUST_BACKTRACE: 1
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Cargo registry
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/registry/index
+          key: ${{ runner.os }}-cargo-registry-3x3-web-2-${{ hashFiles('3x3-web-2/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-registry-3x3-web-2-
+
+      - name: Cache Cargo build
+        uses: actions/cache@v4
+        with:
+          path: 3x3-web-2/target
+          key: ${{ runner.os }}-cargo-build-3x3-web-2-${{ hashFiles('3x3-web-2/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-build-3x3-web-2-
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Build
+        run: cd 3x3-web-2 && cargo build --verbose
+
+      - name: Test (release)
+        run: cd 3x3-web-2 && cargo test --release --verbose

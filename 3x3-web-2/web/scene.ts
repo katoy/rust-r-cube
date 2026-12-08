@@ -201,7 +201,7 @@ export class CubeScene {
     this.controls.addEventListener("change", () => {
       this.dirty = true;
     });
-    this.controls.enablePan = false;
+    this.controls.enablePan = true;
     this.controls.enableDamping = true;
     this.controls.minDistance = 6;
     this.controls.maxDistance = 15;

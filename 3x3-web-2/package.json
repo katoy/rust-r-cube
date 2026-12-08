@@ -33,7 +33,7 @@
   "devDependencies": {
     "@axe-core/playwright": "4.13.0",
     "@playwright/test": "1.63.0",
-    "@types/node": "22.20.7",
+    "@types/node": "26.6.11",
     "@types/three": "0.186.0",
     "canvas": "^3.2.3",
     "prettier": "3.9.6",

@@ -12,31 +12,39 @@ export type CompareEntry =
   | { status: "done"; result: ResultData }
   | { status: "error"; error: string };
 
+export interface CompareDomElements {
+  solverAlgoEl: HTMLSelectElement;
+  solverNoteEl: HTMLElement;
+  extendedEl: HTMLElement;
+  comparePanelEl: HTMLElement | null;
+  compareListEl: HTMLElement | null;
+  compareSummaryEl: HTMLElement | null;
+}
+
 export interface CompareControllerDeps {
   store: CubeStore;
   appState: AppStateMachine;
-  getSolver: () => SolverClient | undefined;
-  ensureSolverReady: () => Promise<boolean>;
+  acquireReadySolver: () => Promise<SolverClient | undefined>;
   validateState: (state: string) => boolean;
   stop: () => void;
   message: (text?: string) => void;
   persist: () => void;
   refresh: () => void;
   updateSolverNote: () => void;
-  isSolving: () => boolean;
-  setSolving: (val: boolean) => void;
-  setIntervalId: (id: number) => void;
-  clearIntervalId: () => void;
+  startProgressTimer: (onTick: () => void) => () => void;
   getIncludeOrientation: () => boolean;
-  getSolverAlgoEl: () => HTMLSelectElement;
-  getSolverNoteEl: () => HTMLElement;
-  getExtendedEl: () => HTMLElement;
-  getComparePanelEl: () => HTMLElement | null;
-  getCompareListEl: () => HTMLElement | null;
-  getCompareSummaryEl: () => HTMLElement | null;
+  elements?: Partial<CompareDomElements>;
 }
 
 export function createCompareController(deps: CompareControllerDeps) {
+  const getEl = <K extends keyof CompareDomElements>(
+    key: K,
+    id: string,
+  ): CompareDomElements[K] =>
+    (deps.elements && key in deps.elements
+      ? deps.elements[key]
+      : document.getElementById(id)) as CompareDomElements[K];
+
   const compareEntries = new Map<SolverAlgorithm, CompareEntry>();
   let activeComparedAlgo: SolverAlgorithm | undefined = undefined;
   let compareVersion = 0;
@@ -54,13 +62,13 @@ export function createCompareController(deps: CompareControllerDeps) {
   }
 
   function selectComparedSolver(algo: SolverAlgorithm) {
-    if (deps.isSolving()) return;
+    if (deps.appState.isSolving()) return;
     const entry = compareEntries.get(algo);
     if (!entry || entry.status !== "done") return;
     deps.stop();
     deps.message();
     activeComparedAlgo = algo;
-    deps.getSolverAlgoEl().value = algo;
+    getEl("solverAlgoEl", "solver-algorithm").value = algo;
     deps.updateSolverNote();
     deps.store.restoreBaseSnapshot();
     deps.store.setSolution(entry.result);
@@ -68,15 +76,16 @@ export function createCompareController(deps: CompareControllerDeps) {
     if (entry.result.moves.length === 0) {
       deps.message("すでに6面が揃っています。");
     }
-    deps.getSolverNoteEl().textContent = `${entry.result.nodes.toLocaleString()} ノードを探索 · 完成を検証`;
+    getEl("solverNoteEl", "solver-note").textContent =
+      `${entry.result.nodes.toLocaleString()} ノードを探索 · 完成を検証`;
     deps.persist();
     deps.refresh();
   }
 
   function renderComparisonPanel() {
-    const panel = deps.getComparePanelEl();
-    const list = deps.getCompareListEl();
-    const summary = deps.getCompareSummaryEl();
+    const panel = getEl("comparePanelEl", "solver-compare-panel");
+    const list = getEl("compareListEl", "solver-compare-list");
+    const summary = getEl("compareSummaryEl", "solver-compare-summary");
     if (!panel || !list || !summary) return;
 
     if (compareEntries.size === 0) {
@@ -103,7 +112,7 @@ export function createCompareController(deps: CompareControllerDeps) {
       }
     }
 
-    const solving = deps.isSolving();
+    const solving = deps.appState.isSolving();
     summary.textContent = solving
       ? `${doneCount} / ${metas.length} 完了…`
       : `${doneCount} / ${metas.length} 解法 · 行をクリックして再生`;
@@ -190,18 +199,17 @@ export function createCompareController(deps: CompareControllerDeps) {
   }
 
   async function compareAllSolvers(budget = 5000) {
-    if (!(await deps.ensureSolverReady())) return;
-    const solver = deps.getSolver();
+    const solver = await deps.acquireReadySolver();
     if (!solver) return;
     if (!deps.appState.startSolving()) return;
-    deps.setSolving(true);
     deps.stop();
     deps.message();
-    deps.getExtendedEl().hidden = true;
+    getEl("extendedEl", "extended").hidden = true;
     if (!deps.store.restoreBaseSnapshot()) {
       deps.store.setSolution(undefined);
     }
     clearComparison();
+    let stopTimer: (() => void) | undefined;
     try {
       const currentState = deps.store.getState();
       deps.validateState(currentState);
@@ -216,12 +224,11 @@ export function createCompareController(deps: CompareControllerDeps) {
       const start = performance.now();
       let currentIdx = 0;
       let currentLabel = metas[0]?.label || "";
-      deps.setIntervalId(
-        window.setInterval(() => {
-          const elapsed = performance.now() - start;
-          deps.getSolverNoteEl().textContent = `比較中 (${currentIdx + 1}/${metas.length}: ${currentLabel}) · ${(elapsed / 1000).toFixed(1)} 秒`;
-        }, 100),
-      );
+      stopTimer = deps.startProgressTimer(() => {
+        const elapsed = performance.now() - start;
+        getEl("solverNoteEl", "solver-note").textContent =
+          `比較中 (${currentIdx + 1}/${metas.length}: ${currentLabel}) · ${(elapsed / 1000).toFixed(1)} 秒`;
+      });
       deps.refresh();
 
       const includeOrientation = deps.getIncludeOrientation();
@@ -273,7 +280,7 @@ export function createCompareController(deps: CompareControllerDeps) {
       }
 
       if (!deps.appState.isSolving() || deps.store.getRevision() !== at) return;
-      const solverAlgo = deps.getSolverAlgoEl();
+      const solverAlgo = getEl("solverAlgoEl", "solver-algorithm");
       const preferredId = solverAlgo.value as SolverAlgorithm;
       const preferredEntry = compareEntries.get(preferredId);
       let chosenAlgo: SolverAlgorithm | undefined;
@@ -301,7 +308,8 @@ export function createCompareController(deps: CompareControllerDeps) {
         if (window.innerWidth <= 740) {
           window.scrollTo({ top: 0, behavior: "smooth" });
         }
-        deps.getSolverNoteEl().textContent = `${chosenResult.nodes.toLocaleString()} ノードを探索 · 完成を検証`;
+        getEl("solverNoteEl", "solver-note").textContent =
+          `${chosenResult.nodes.toLocaleString()} ノードを探索 · 完成を検証`;
         deps.message(
           chosenResult.moves.length === 0 ? "すでに6面が揃っています。" : "",
         );
@@ -314,7 +322,8 @@ export function createCompareController(deps: CompareControllerDeps) {
               e?.status === "error",
           );
         deps.message(firstError?.error || "すべての解法で探索に失敗しました。");
-        deps.getSolverNoteEl().textContent = "探索できませんでした";
+        getEl("solverNoteEl", "solver-note").textContent =
+          "探索できませんでした";
       }
     } catch (error) {
       if (String(error).includes("cancelled")) {
@@ -325,14 +334,13 @@ export function createCompareController(deps: CompareControllerDeps) {
       clearComparison();
       deps.appState.finishSolving(false);
       deps.message(error instanceof Error ? error.message : String(error));
-      deps.getExtendedEl().hidden = true;
-      deps.getSolverNoteEl().textContent = "探索できませんでした";
+      getEl("extendedEl", "extended").hidden = true;
+      getEl("solverNoteEl", "solver-note").textContent = "探索できませんでした";
     } finally {
       if (deps.appState.isSolving()) {
         deps.appState.cancelSolving();
       }
-      deps.setSolving(false);
-      deps.clearIntervalId();
+      stopTimer?.();
       deps.refresh();
     }
   }

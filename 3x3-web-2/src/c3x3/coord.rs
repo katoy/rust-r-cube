@@ -39,17 +39,6 @@ pub struct RawCube {
     pub eo: [u8; 12],
 }
 
-/// Kociemba アルゴリズムで使用する座標表現
-#[derive(Debug, Clone, Default)]
-pub struct CoordCube {
-    pub twist: u16,    // コーナーの向き (0..2186)
-    pub flip: u16,     // エッジの向き (0..2047)
-    pub ud_slice: u16, // 中層エッジの位置 (0..494)
-    pub cp: u16,       // コーナーの置換 (0..40319)
-    pub ep8: u16,      // U/D面エッジの置換 (0..40319)
-    pub slice_p: u16,  // 中層エッジの置換 (0..23)
-}
-
 impl RawCube {
     /// 2つの RawCube を合成する (A.multiply(B) は、状態 A に操作 B を適用した新しい状態を返す)
     pub fn multiply(&self, other: &RawCube) -> Self {

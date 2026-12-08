@@ -3,6 +3,8 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import {
   COLORS,
+  FACE_NORMALS,
+  FACE_UPS,
   FACES,
   getCellArrowInfo,
   ARROW_COLORS,
@@ -10,23 +12,9 @@ import {
   type CubeType,
 } from "./model";
 
-const normal = [
-  new THREE.Vector3(0, 1, 0),
-  new THREE.Vector3(1, 0, 0),
-  new THREE.Vector3(0, 0, 1),
-  new THREE.Vector3(0, -1, 0),
-  new THREE.Vector3(-1, 0, 0),
-  new THREE.Vector3(0, 0, -1),
-];
+const normal = FACE_NORMALS.map(([x, y, z]) => new THREE.Vector3(x, y, z));
 
-const faceUp = [
-  new THREE.Vector3(0, 0, -1), // 0: U (奥方向)
-  new THREE.Vector3(0, 1, 0), // 1: R (上)
-  new THREE.Vector3(0, 1, 0), // 2: F (上)
-  new THREE.Vector3(0, 0, 1), // 3: D (手前方向)
-  new THREE.Vector3(0, 1, 0), // 4: L (上)
-  new THREE.Vector3(0, 1, 0), // 5: B (上)
-];
+const faceUp = FACE_UPS.map(([x, y, z]) => new THREE.Vector3(x, y, z));
 
 function position3x3(face: number, row: number, col: number) {
   return new THREE.Vector3(

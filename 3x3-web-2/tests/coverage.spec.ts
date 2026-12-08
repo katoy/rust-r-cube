@@ -2587,8 +2587,6 @@ test.describe("E2E Coverage with CDP", () => {
         ) => {
           const mockStore = new CubeStore();
           const mockApp = new AppStateMachine();
-          let isSolving = false;
-          let intervalId = 0;
           const panel = document.createElement("div");
           const list = document.createElement("div");
           const summary = document.createElement("div");
@@ -2619,31 +2617,26 @@ test.describe("E2E Coverage with CDP", () => {
           ctrl = createCompareController({
             store: mockStore,
             appState: mockApp,
-            getSolver: () => mockSolver as any,
-            ensureSolverReady: async () => true,
+            acquireReadySolver: async () => mockSolver as any,
             validateState: () => validateFn(),
             stop: () => {},
             message: () => {},
             persist: () => {},
             refresh: () => ctrl.renderComparisonPanel(),
             updateSolverNote: () => {},
-            isSolving: () => isSolving,
-            setSolving: (v) => {
-              isSolving = v;
-            },
-            setIntervalId: (id) => {
-              intervalId = id;
-            },
-            clearIntervalId: () => {
-              window.clearInterval(intervalId);
+            startProgressTimer: (onTick) => {
+              const id = window.setInterval(onTick, 100);
+              return () => window.clearInterval(id);
             },
             getIncludeOrientation: () => false,
-            getSolverAlgoEl: () => select,
-            getSolverNoteEl: () => note,
-            getExtendedEl: () => ext,
-            getComparePanelEl: () => panel,
-            getCompareListEl: () => list,
-            getCompareSummaryEl: () => summary,
+            elements: {
+              solverAlgoEl: select,
+              solverNoteEl: note,
+              extendedEl: ext,
+              comparePanelEl: panel,
+              compareListEl: list,
+              compareSummaryEl: summary,
+            },
           });
           await ctrl.compareAllSolvers(1000);
           return ctrl;

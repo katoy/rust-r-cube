@@ -1,5 +1,5 @@
 use crate::{
-    coord::{move_cube_18, CoordCube, RawCube},
+    coord::{move_cube_18, RawCube},
     cube::*,
     solve_state, supercube,
 };
@@ -765,17 +765,6 @@ fn all_move_cube_18_patterns_covered() {
         }
     }
 }
-#[test]
-fn coord_cube_default_is_solved() {
-    let cc = CoordCube::default();
-    // デフォルト CoordCube が正常に初期化されていることを確認
-    assert_eq!(cc.twist, 0);
-    assert_eq!(cc.flip, 0);
-    assert_eq!(cc.ud_slice, 0);
-    assert_eq!(cc.cp, 0);
-    assert_eq!(cc.ep8, 0);
-    assert_eq!(cc.slice_p, 0);
-}
 
 #[test]
 fn facelets_have_correct_sticker_count() {
@@ -1060,18 +1049,6 @@ fn test_move_cube_18_all_moves() {
         assert!(!move_rc.cp.is_empty());
         assert!(!move_rc.ep.is_empty());
     }
-}
-
-#[test]
-fn test_coord_cube_default() {
-    // CoordCube のデフォルト値を確認
-    let cc = crate::coord::CoordCube::default();
-    assert_eq!(cc.twist, 0);
-    assert_eq!(cc.flip, 0);
-    assert_eq!(cc.ud_slice, 0);
-    assert_eq!(cc.cp, 0);
-    assert_eq!(cc.ep8, 0);
-    assert_eq!(cc.slice_p, 0);
 }
 
 // ========================
@@ -2722,19 +2699,9 @@ fn test_2x2_all_corners_twisted_solved_within_gods_number() {
 
 #[test]
 fn test_phase1_perf_optimizations_correctness() {
-    // P4: get_all_group_indices が個別の get_group_*_idx と 50 状態すべてで一致すること
     for seed in 1u32..=50 {
         let sc = crate::c2x2::cube::scramble(seed);
         let rc = crate::c2x2::cube::apply(&crate::c2x2::coord::RawCube::default(), &sc);
-        assert_eq!(
-            crate::c2x2::coord::get_all_group_indices(&rc),
-            [
-                crate::c2x2::coord::get_group_a_idx(&rc),
-                crate::c2x2::coord::get_group_b_idx(&rc),
-                crate::c2x2::coord::get_group_c_idx(&rc),
-                crate::c2x2::coord::get_group_d_idx(&rc),
-            ]
-        );
 
         // P4: 距離テーブル降下による LBL 第1層が最短距離テーブル以下であり、完全に解決できること
         let expected_l1_dist = crate::c2x2::tables::PruningTable::group_b_dist(

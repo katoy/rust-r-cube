@@ -76,56 +76,6 @@ impl RawCube {
         }
         res
     }
-
-    /// CP (Corner Permutation: 0..40319) を取得します。
-    pub fn get_cp(&self) -> u16 {
-        let mut idx = 0;
-        for i in 0..7 {
-            idx *= 8 - i;
-            for j in (i + 1)..8 {
-                if (self.cp[i] as u8) > (self.cp[j] as u8) {
-                    idx += 1;
-                }
-            }
-        }
-        idx as u16
-    }
-
-    /// CP (0..40319) からコーナー配置を設定します。
-    pub fn set_cp(&mut self, idx: u16) {
-        let mut val = idx as usize;
-        let mut available = [0, 1, 2, 3, 4, 5, 6, 7];
-        for (i, cp) in self.cp.iter_mut().enumerate() {
-            let fact = (1..=(7 - i)).product::<usize>().max(1);
-            let p = val / fact;
-            val %= fact;
-            *cp = Corner::from_u8(available[p]);
-            for k in p..7 - i {
-                available[k] = available[k + 1];
-            }
-        }
-    }
-
-    /// Twist (Corner Orientation: 0..2186) を取得します。
-    pub fn get_twist(&self) -> u16 {
-        let mut idx = 0;
-        for &co in self.co.iter().take(7) {
-            idx = idx * 3 + co as usize;
-        }
-        idx as u16
-    }
-
-    /// Twist (0..2186) からコーナー向きを設定します。
-    pub fn set_twist(&mut self, idx: u16) {
-        let mut val = idx as usize;
-        let mut sum = 0;
-        for i in (0..7).rev() {
-            self.co[i] = (val % 3) as u8;
-            sum += self.co[i];
-            val /= 3;
-        }
-        self.co[7] = (3 - (sum % 3)) % 3;
-    }
 }
 
 // ----------------------------------------------------------------------------
@@ -223,14 +173,11 @@ pub fn move_cube_18(mv: usize) -> &'static RawCube {
 // 配置（8P4 = 1680通り）と向き（3^4 = 81通り）を統合したインデックス (1680 * 81 = 136,080) を算出します。
 // ----------------------------------------------------------------------------
 
+#[cfg(test)]
 pub(crate) const GROUP_A_CORNERS: [Corner; 4] =
     [Corner::UFR, Corner::UFL, Corner::ULB, Corner::UBR];
 pub(crate) const GROUP_B_CORNERS: [Corner; 4] =
     [Corner::DFR, Corner::DLF, Corner::DBL, Corner::DRB];
-pub(crate) const GROUP_C_CORNERS: [Corner; 4] =
-    [Corner::UFL, Corner::DFR, Corner::DLF, Corner::UBR];
-pub(crate) const GROUP_D_CORNERS: [Corner; 4] =
-    [Corner::UFR, Corner::ULB, Corner::DBL, Corner::DRB];
 
 pub(crate) const TETRA_1_CORNERS: [Corner; 4] =
     [Corner::UFR, Corner::ULB, Corner::DLF, Corner::DRB];
@@ -355,40 +302,10 @@ pub(crate) fn urf_group_idx(rc: &RawCube, pos_of: &[u8; 8], corners: [Corner; 4]
     perm_idx * 81 + twist_idx
 }
 
-/// 4グループすべての Pruning Table インデックスを 1 回の逆置換構築で算出
-#[inline]
-pub fn get_all_group_indices(rc: &RawCube) -> [usize; 4] {
-    let pos_of = corner_positions(rc);
-    [
-        group_idx_from_pos(rc, &pos_of, GROUP_A_CORNERS),
-        group_idx_from_pos(rc, &pos_of, GROUP_B_CORNERS),
-        group_idx_from_pos(rc, &pos_of, GROUP_C_CORNERS),
-        group_idx_from_pos(rc, &pos_of, GROUP_D_CORNERS),
-    ]
-}
-
-/// Group A: UFR, UFL, ULB, UBR (上面4コーナー)
-pub fn get_group_a_idx(rc: &RawCube) -> usize {
-    let pos_of = corner_positions(rc);
-    group_idx_from_pos(rc, &pos_of, GROUP_A_CORNERS)
-}
-
 /// Group B: DFR, DLF, DBL, DRB (下面4コーナー)
 pub fn get_group_b_idx(rc: &RawCube) -> usize {
     let pos_of = corner_positions(rc);
     group_idx_from_pos(rc, &pos_of, GROUP_B_CORNERS)
-}
-
-/// Group C: UFL, DFR, DLF, UBR (斜向4コーナー)
-pub fn get_group_c_idx(rc: &RawCube) -> usize {
-    let pos_of = corner_positions(rc);
-    group_idx_from_pos(rc, &pos_of, GROUP_C_CORNERS)
-}
-
-/// Group D: UFR, ULB, DBL, DRB (対角4コーナー)
-pub fn get_group_d_idx(rc: &RawCube) -> usize {
-    let pos_of = corner_positions(rc);
-    group_idx_from_pos(rc, &pos_of, GROUP_D_CORNERS)
 }
 
 #[cfg(test)]
@@ -396,18 +313,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_cp_and_twist_roundtrip_and_groups() {
-        let mut rc = RawCube::default();
-        for cp_idx in [0u16, 1, 12345, 40319] {
-            rc.set_cp(cp_idx);
-            assert_eq!(rc.get_cp(), cp_idx);
-        }
-        for twist_idx in [0u16, 1, 1093, 2186] {
-            rc.set_twist(twist_idx);
-            assert_eq!(rc.get_twist(), twist_idx);
-        }
+    fn test_group_b_idx_and_basic_move() {
+        let rc = RawCube::default();
         let moved = rc.multiply(move_cube_18(3));
-        assert_ne!(get_all_group_indices(&moved), [0, 0, 0, 0]);
+        assert_ne!(get_group_b_idx(&moved), 0);
         let _ = basic_move_cube(5);
     }
 }

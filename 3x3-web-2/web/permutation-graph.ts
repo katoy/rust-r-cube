@@ -1,14 +1,16 @@
-import { COLORS, FACES, type CubeType } from "./model";
+import { COLORS, dot3, FACES, type CubeType, type Vec3 } from "./model";
+import {
+  FACE_NORMAL,
+  getMovePerm,
+  getMovePerms,
+  getStickerGeoms,
+  stickerGeom,
+  type StickerGeom,
+} from "./sticker-perm";
 
-export type Vec3 = readonly [number, number, number];
+export { getMovePerm, stickerGeom, type StickerGeom };
+export type { Vec3 };
 export type AxisName = "x" | "y" | "z";
-
-export interface StickerGeom {
-  index: number;
-  face: string;
-  pos: Vec3;
-  normal: Vec3;
-}
 
 export interface TrackCircle {
   id: string;
@@ -48,15 +50,6 @@ export interface GraphLayout {
 
 const AXES: readonly AxisName[] = ["x", "y", "z"];
 
-const FACE_NORMAL: Record<string, Vec3> = {
-  U: [0, 1, 0],
-  R: [1, 0, 0],
-  F: [0, 0, 1],
-  D: [0, -1, 0],
-  L: [-1, 0, 0],
-  B: [0, 0, -1],
-};
-
 const R_MID = 1.7696;
 const SPAN = 0.3774;
 const FAMILY: Record<AxisName, readonly [number, number]> = {
@@ -78,77 +71,6 @@ const TWO_PI = Math.PI * 2;
 const SVG_NS = "http://www.w3.org/2000/svg";
 const TRAIL_POOL_SIZE = 120;
 let nextGraphInstanceId = 0;
-
-function dot3(a: Vec3, b: Vec3): number {
-  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-}
-
-function cross3(a: Vec3, b: Vec3): Vec3 {
-  return [
-    a[1] * b[2] - a[2] * b[1],
-    a[2] * b[0] - a[0] * b[2],
-    a[0] * b[1] - a[1] * b[0],
-  ];
-}
-
-function rotCW(v: Vec3, axis: Vec3): Vec3 {
-  const c = cross3(axis, v);
-  const d = dot3(axis, v);
-  return [
-    Math.round((-c[0] + axis[0] * d) * 2) / 2,
-    Math.round((-c[1] + axis[1] * d) * 2) / 2,
-    Math.round((-c[2] + axis[2] * d) * 2) / 2,
-  ];
-}
-
-function geomKey(p: Vec3, n: Vec3): string {
-  return `${p[0]},${p[1]},${p[2]}|${n[0]},${n[1]},${n[2]}`;
-}
-
-export function stickerGeom(n: 2 | 3, index: number): StickerGeom {
-  const perFace = n * n;
-  const face = FACES[Math.floor(index / perFace)];
-  const local = index % perFace;
-  const row = Math.floor(local / n);
-  const col = local % n;
-  const m = n - 1;
-  const l = (2 * col - m) / 2;
-  const v = (2 * row - m) / 2;
-  const h = m / 2;
-  switch (face) {
-    case "U":
-      return { index, face, pos: [l, h, v], normal: [0, 1, 0] };
-    case "R":
-      return { index, face, pos: [h, -v, -l], normal: [1, 0, 0] };
-    case "F":
-      return { index, face, pos: [l, -v, h], normal: [0, 0, 1] };
-    case "D":
-      return { index, face, pos: [l, -h, -v], normal: [0, -1, 0] };
-    case "L":
-      return { index, face, pos: [-h, -v, l], normal: [-1, 0, 0] };
-    default:
-      return { index, face, pos: [-l, -v, -h], normal: [0, 0, -1] };
-  }
-}
-
-function buildMovePerm(
-  geoms: readonly StickerGeom[],
-  keyMap: ReadonlyMap<string, number>,
-  face: string,
-  times: 1 | 2 | 3,
-): number[] {
-  const axis = FACE_NORMAL[face];
-  return geoms.map((g, idx) => {
-    if (dot3(g.pos, axis) <= 0.25) return idx;
-    let p = g.pos;
-    let n = g.normal;
-    for (let t = 0; t < times; t++) {
-      p = rotCW(p, axis);
-      n = rotCW(n, axis);
-    }
-    return keyMap.get(geomKey(p, n))!;
-  });
-}
 
 function circleIntersections(
   c1: readonly [number, number],
@@ -213,14 +135,10 @@ function arcPath(
 }
 
 function buildGraphLayout(n: 2 | 3): GraphLayout {
+  const cubeType: CubeType = n === 2 ? "2x2" : "3x3";
   const size = 6 * n * n;
-  const geoms: StickerGeom[] = [];
-  const keyMap = new Map<string, number>();
-  for (let i = 0; i < size; i++) {
-    const g = stickerGeom(n, i);
-    geoms.push(g);
-    keyMap.set(geomKey(g.pos, g.normal), i);
-  }
+  const geoms = getStickerGeoms(n);
+  const perms = getMovePerms(cubeType);
 
   const half = (n - 1) / 2;
   const radiusFor = (axis: AxisName, layer: number) =>
@@ -304,12 +222,11 @@ function buildGraphLayout(n: 2 | 3): GraphLayout {
   }
 
   const moves: Record<string, readonly GraphMotion[]> = Object.create(null);
-  const perms: Record<string, readonly number[]> = Object.create(null);
   for (const face of FACES) {
     const fn = FACE_NORMAL[face];
     const activeCircle = circles[activeCircleIndexByFace[face]];
     const faceCenter = faceCenters[face];
-    const cwPerm = buildMovePerm(geoms, keyMap, face, 1);
+    const cwPerm = perms[face];
 
     const sideStickers: number[] = [];
     const faceStickers: number[] = [];
@@ -347,8 +264,7 @@ function buildGraphLayout(n: 2 | 3): GraphLayout {
       ["2", 2],
     ];
     for (const [suffix, times] of suffixes) {
-      const perm =
-        times === 1 ? cwPerm : buildMovePerm(geoms, keyMap, face, times);
+      const perm = perms[face + suffix];
       const motions: GraphMotion[] = [];
 
       const addMotion = (
@@ -393,7 +309,6 @@ function buildGraphLayout(n: 2 | 3): GraphLayout {
       }
 
       moves[face + suffix] = motions;
-      perms[face + suffix] = perm;
     }
   }
 
@@ -429,15 +344,6 @@ export function getGraphLayout(cubeType: CubeType): GraphLayout {
     LAYOUT_CACHE.set(n, cached);
   }
   return cached;
-}
-
-export function getMovePerm(
-  cubeType: CubeType,
-  move: string,
-): readonly number[] | undefined {
-  if (typeof move !== "string") return undefined;
-  const perms = getGraphLayout(cubeType).perms;
-  return Object.hasOwn(perms, move) ? perms[move] : undefined;
 }
 
 function createSvgEl<K extends keyof SVGElementTagNameMap>(

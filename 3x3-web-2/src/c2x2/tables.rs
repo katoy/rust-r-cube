@@ -286,8 +286,7 @@ fn generate_urf_pruning_table(corners: [Corner; 4]) -> Box<[u8]> {
 mod tests {
     use super::*;
     use crate::c2x2::coord::{
-        corner_positions, group_idx_from_pos, RawCube, GROUP_A_CORNERS, GROUP_C_CORNERS,
-        GROUP_D_CORNERS, TETRA_2_CORNERS,
+        corner_positions, group_idx_from_pos, RawCube, GROUP_A_CORNERS, TETRA_2_CORNERS,
     };
     use crate::c2x2::cube::{apply, scramble};
 
@@ -336,7 +335,5 @@ mod tests {
         // 既存定数参照の確認
         let pos = corner_positions(&solved);
         assert_eq!(group_idx_from_pos(&solved, &pos, GROUP_A_CORNERS), 0);
-        assert!(group_idx_from_pos(&solved, &pos, GROUP_C_CORNERS) < FULL_4CORNER_STATES);
-        assert!(group_idx_from_pos(&solved, &pos, GROUP_D_CORNERS) < FULL_4CORNER_STATES);
     }
 }

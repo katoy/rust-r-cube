@@ -1,4 +1,9 @@
-import type { CubeType } from "./model";
+import {
+  DEFAULT_SOLVER_BY_TYPE,
+  SOLVER_META_BY_TYPE,
+  type CubeType,
+  type SolverAlgorithm,
+} from "./model";
 
 export interface ParsedUrlParams {
   solver?: string;
@@ -11,17 +16,12 @@ export interface ParsedUrlParams {
   hasInvalidType?: boolean;
 }
 
-export const VALID_SOLVERS = [
-  "kociemba",
-  "cfop",
-  "thistlethwaite",
-  "korf",
-  "optimal",
-  "lbl",
-  "ortega",
-] as const;
+export const VALID_SOLVERS: readonly SolverAlgorithm[] = [
+  ...SOLVER_META_BY_TYPE["3x3"].map((m) => m.id),
+  ...SOLVER_META_BY_TYPE["2x2"].map((m) => m.id),
+];
 
-export type ValidSolverType = (typeof VALID_SOLVERS)[number];
+export type ValidSolverType = SolverAlgorithm;
 
 export function parseUrlParams(search: string): ParsedUrlParams {
   const params = new URLSearchParams(search);
@@ -92,7 +92,7 @@ export function buildShareUrl(
   } else {
     url.searchParams.delete("centers");
   }
-  const defaultSolver = is2x2 ? "lbl" : "kociemba";
+  const defaultSolver = DEFAULT_SOLVER_BY_TYPE[is2x2 ? "2x2" : "3x3"];
   if (
     solver &&
     solver !== defaultSolver &&

@@ -1,4 +1,10 @@
-import type { Reply, ResultData } from "./model";
+import {
+  guaranteesGodsNumber,
+  type CubeType,
+  type Reply,
+  type ResultData,
+  type SolverAlgorithm,
+} from "./model";
 import {
   verifySolutionResult,
   type VerifySolutionRequest,
@@ -136,11 +142,13 @@ export class SolverClient {
       // 3x3 の Kociemba でセンター向きを考慮しない場合、エンジンは 20 手以内の解が見つかるまで
       // 予算を超えて探索を続けるため、強制終了せず取り消し操作（cancel）にのみ委ねる
       const is2x2 = cubeType === "2x2" || state.length === 24;
-      const guaranteesGodsNumber =
-        !is2x2 &&
-        (algorithm === undefined || algorithm === "kociemba") &&
-        !includeOrientation;
-      if (!guaranteesGodsNumber) {
+      if (
+        !guaranteesGodsNumber(
+          is2x2 ? "2x2" : "3x3",
+          algorithm,
+          includeOrientation,
+        )
+      ) {
         this.timer = window.setTimeout(
           () =>
             this.fail(

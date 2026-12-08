@@ -1,5 +1,5 @@
 import { COLORS, FACES, type CellArrowInfo, type CubeType } from "./model";
-import { getMovePerm } from "./permutation-graph";
+import { getMovePerm } from "./sticker-perm";
 
 export interface NetAnimateOptions {
   cubeType: CubeType;

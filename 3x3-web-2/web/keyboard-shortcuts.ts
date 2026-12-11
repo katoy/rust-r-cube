@@ -61,6 +61,7 @@ export function setupKeyboardShortcuts(
       !(event.target instanceof HTMLButtonElement)
     ) {
       event.preventDefault();
+      if (event.repeat) return;
       if (options.isPlaying()) {
         options.onStop();
       } else {

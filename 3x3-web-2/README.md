@@ -86,7 +86,7 @@ Rust で実装された各種探索エンジン（3×3×3 の Kociemba 2段階�
   - ヘルプダイアログ内の記号早見表。
 - ⏩ **充実した再生コントロール**:
   - 自動再生、1手送り/戻し、再生速度変更（0.5×, 1×, 2×）。
-  - 最初/最後へのジャンプボタン、キーボードショートカット（Home, End, Space, ←, →）。
+  - 最初/最後へのジャンプボタン、キーボードショートカット（Home, End, Space, ←, →）。Space は解法表示中の再生・停止を切り替え、長押しによるキーリピートでは繰り返し切り替わりません。
   - 再生位置に連動した手順リストの自動スムーズスクロール。
 - 🚀 **バンドルサイズと読み込み最適化**:
   - Three.js、WASM、カメラ・エディタを適切にコード分割し、初回起動の軽快さを両立。
@@ -428,7 +428,7 @@ npm run check
 本プロジェクトでは、数学的整合性・信頼性・アクセシビリティを担保するために多角的なテストを実施しています。
 
 - **Rust 単体テスト & アルゴリズム理論検証 (`src/tests.rs` および `src/c3x3/*.rs`, `src/c2x2/*.rs`)**:
-  - `cargo test` により実行される **179 件** の単体テスト（通常実行 **178 件** ＋ 長時間回帰テスト **1 件** `#[ignore]`）。
+  - `cargo test --release` でソルバーの単体テストを実行します。長時間回帰テストの一部は `#[ignore]` です。直近の実行結果は [コードレビュー記録](docs/code-review-2026-12-11.md) を参照してください。
   - **主要モジュールの状態検証**: 3×3 座標系変換（`coord.rs`）、4-bit 直接枝刈りテーブルのゼロコピー検証・全状態許容性（`tables.rs`, `table_io.rs`）、スーパーキューブセンター補正（`supercube.rs`）、および 2×2 各種ソルバー・4 コーナー専用 BFS テーブル・コーナー向き取得の状態遷移と境界値。
   - **Superflip 手数・下界整合性テスト**:
     - **God's Number 下界検証**: センター向き無視・考慮のいずれにおいても、解法手数が数学的最小手数 **20手以上**（神の数字）であることを検証。
@@ -439,7 +439,7 @@ npm run check
     - **Korf (IDA*)**: 深さ12手超過時の Kociemba フォールバック、色解法の **20手以上**、補正付加後の配色完成・手数の非減少を検証。比較表の **20手 / 74手** は実測例です。
   - **Phase 1 パフォーマンス最適化の整合性検証 (`test_phase1_perf_optimizations_correctness`)**: 2×2 の 4 グループインデックス一括算出（`get_all_group_indices`）の一致、LBL 第 1 層の `group_b` 最短距離テーブル降下、2×2 `<U, R, F>` 限定探索による 11 手アンチポードの 20 万ノード未満での収束、および G1 内局面の 3×3 Kociemba（色のみ・センターあり）解決を検証。
 - **Playwright E2E テスト (`tests/`)**:
-  - **347 件（66 ファイル、343 passed + 4 skipped）** の全自動テストスイートがパス（[`tests/review-2026-11-22-phase-a.spec.ts`](tests/review-2026-11-22-phase-a.spec.ts) を含む全回帰・機能検証が合格）。
+  - `npm test` でブラウザ操作と品質契約を検証します。全体スイートの直近の実行結果と今回の修正後の関連テスト結果は [コードレビュー記録](docs/code-review-2026-12-11.md) を参照してください。
   - フロントエンドの操作、回転アニメーション、Undo/Redo、解法のステップ再生（3×3×3 ＆ 2×2×2）。
   - WebRTC ライブカメラおよび静止画アップロードによる色認識（ホモグラフィ透視射影変換・パレット修正、3×3×3 ＆ 2×2×2 両対応）。
   - URL パラメータによる状態・ソルバー復元（`?type=`, `?state=`, `?solver=`, `?alg=`, `?centers=`）。
@@ -447,6 +447,7 @@ npm run check
   - PWA インストール、オフラインキャッシュ、Service Worker 更新検知。
   - セキュリティ・パフォーマンス回帰テスト（`tests/security-perf-phase1.spec.ts` / `tests/review-2026-11-22-phase-a.spec.ts`）：本番ビルドの CSP・`Referrer-Policy` 違反ゼロ、本番デバッググローバル変数（`window.__lastCamera`, `window.cube_store` 等）非露出、細工 JPEG DoS 耐性・PNG IHDR 検証、SW スコープ外遮断・`206`/`opaque` キャッシュ拒否・`no-store` 非保存、WebGL 有効時の非表示 `#fallback-net` 再構築スキップ、`compareAllSolvers` Worker 自動復旧等を検証。
   - 各コードレビューで検出された課題に対する専用回帰テスト（`tests/code-review-*-regression.spec.ts`）。
+  - `tests/playback-controls.spec.ts` で Space 長押し時の再生・停止、`tests/quality-contracts.spec.ts` で Pages 配信ワークフローの一意性を検証。
 - **静的ガードレール検証 (`npm run check:guardrails`)**:
   - `scripts/check-review-guardrails.js` により 6 原則（Release ビルドでの検証ロジック除外禁止、ファイル読込前のサイズ検査、URL/パス正規化の `index.html` 考慮、Service Worker キャッシュキー制限、Three.js リソース `dispose()`、テスト支援スクリプトの成果物鮮度保証）を静的に自動検証。
 - **CDP 行カバレッジ (`npm run test:coverage`)**:
@@ -470,8 +471,7 @@ npm run check
 
 ### 1. GitHub Actions による自動デプロイ
 
-リポジトリの `main` ブランチに push またはマージされると、GitHub Actions ワークフロー（`.github/workflows/deploy-pages.yml`）が起動します。
-本モジュールは `npm run build` により `dist/` が生成され、GitHub Pages の `/3x3-v2/` パスに自動配置されます。
+リポジトリの `main` ブランチに push またはマージされると、[共通の Pages ワークフロー](../.github/workflows/deploy-pages.yml) が起動します。3x3-web-2 のテストが通過した後、各アプリの成果物をまとめ、`2x2-web` をサイトのルート、`3x3-web` を `/3x3/`、本モジュールの `dist/` を `/3x3-v2/` に配置して一度に公開します。Pages への配信はこのワークフローで行います。
 
 - **公開 URL**: `https://katoy.github.io/rust-r-cube/3x3-v2/`
 

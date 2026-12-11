@@ -7,6 +7,18 @@ import config from "../playwright.config";
 const projectDir = fileURLToPath(new URL("../", import.meta.url));
 const workflowDir = path.resolve(projectDir, "../.github/workflows");
 
+test("only the combined Pages workflow can publish the site", () => {
+  const deployers = fs
+    .readdirSync(workflowDir)
+    .filter((name) => /\.ya?ml$/.test(name))
+    .filter((name) =>
+      /uses:\s*actions\/deploy-pages@/.test(
+        fs.readFileSync(path.join(workflowDir, name), "utf8"),
+      ),
+    );
+  expect(deployers).toEqual(["deploy-pages.yml"]);
+});
+
 test("Pages deploy permits only main push/manual events after the build gate", () => {
   const workflow = fs.readFileSync(
     path.join(workflowDir, "deploy-pages.yml"),

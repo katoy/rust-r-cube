@@ -92,6 +92,34 @@ test.describe("Playback Controls Enhancement", () => {
     );
   });
 
+  test("holding Space toggles playback only on the first keydown", async ({
+    page,
+  }) => {
+    await page.locator("#scramble").click();
+    await page.locator("#solve").click();
+    await expect(page.locator("#solution-content")).toBeVisible();
+
+    const labels = await page.evaluate(() => {
+      (document.activeElement as HTMLElement | null)?.blur();
+      const play = document.getElementById("play")!;
+      const pressSpace = (repeat: boolean) => {
+        document.body.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: " ",
+            code: "Space",
+            repeat,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+        return play.getAttribute("aria-label");
+      };
+      return [pressSpace(false), pressSpace(true), pressSpace(true)];
+    });
+
+    expect(labels).toEqual(["一時停止", "一時停止", "一時停止"]);
+  });
+
   test("current step button in move-list automatically stays in view during seek/playback", async ({
     page,
   }) => {

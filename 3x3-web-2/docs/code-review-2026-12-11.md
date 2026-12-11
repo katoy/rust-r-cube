@@ -43,3 +43,9 @@
 - **Critical 解消**: 重複していた `.github/workflows/deploy-3x3-web-2.yml` を削除。Pages の配信者は既存の `deploy-pages.yml` だけになった。[`../tests/quality-contracts.spec.ts`](../tests/quality-contracts.spec.ts) に、Pages を配信するワークフローが一つだけであることを検査するテストを追加した。
 - **Required 解消**: [`../web/keyboard-shortcuts.ts`](../web/keyboard-shortcuts.ts) で Space の `keydown` が `repeat: true` の場合に再生・停止を呼ばないようにした。[`../tests/playback-controls.spec.ts`](../tests/playback-controls.spec.ts) に実際の解法再生画面で長押し入力を送る回帰テストを追加した。
 - **検証**: 新しい2テストは修正前にともに失敗し、修正後に成功。関連する Playwright テスト45件、`npm run typecheck`、`npm run format:check`、`npm run check:guardrails` が通過した。既存の `deploy-pages.yml` の成果物構成とテスト依存は維持した。
+
+## マージ後の追加確認
+
+- PR #52 の CI は全件成功し、`main` へマージされた。
+- マージ後の push で、既存の `.github/workflows/release.yml` がジョブを開始せずに失敗した（[Actions 実行記録](https://github.com/katoy/rust-r-cube/actions/runs/48786385499)）。タグ push のみを対象とするはずのワークフロー内に、同じステップの `with:` と後続手順が二重に記述されていた。
+- 後続修正では重複ブロックを除去し、YAML と両ジョブが読み取れることを確認した。タグを発行してのリリース実行はしていない。
